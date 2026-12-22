@@ -1,0 +1,144 @@
+/* ==========================================================================
+   T09 / T16 总图真实比例尺测算与标定覆盖层样式 (studio/styles/plan-scale.css)
+   ========================================================================== */
+
+.ps-section {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.ps-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.ps-badge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--ui-ctrl-bg);
+  color: var(--ui-text-3);
+  border: 1px solid var(--ui-ctrl-border);
+  white-space: nowrap;
+}
+
+.ps-badge.ok {
+  color: var(--st-ok-fg, #147A4B);
+  background: var(--st-ok-bg, rgba(25, 135, 84, 0.11));
+  border-color: var(--st-ok-bd, rgba(25, 135, 84, 0.28));
+}
+
+.ps-row {
+  display: flex;
+  gap: 6px;
+}
+
+.ps-btn {
+  flex: 1;
+  height: 28px !important;
+  font-size: 11.5px !important;
+  border-radius: 8px !important;
+  justify-content: center;
+}
+
+.ps-sub-lbl {
+  font-size: 11px;
+  color: var(--ui-text-2);
+  margin-top: 2px;
+}
+
+.ps-radius-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.ps-radius-row .insp-chip {
+  justify-content: center;
+  height: 26px;
+  font-size: 11px;
+}
+
+.ps-measure-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.ps-m-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--ui-ctrl-bg);
+  border: 1px solid var(--ui-ctrl-border);
+  font-size: 11px;
+}
+
+.ps-m-row strong {
+  color: var(--st-ai-fg, #0066CC);
+  font-weight: 600;
+}
+
+.ps-apply-btn {
+  align-self: flex-start;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--ui-ctrl-border);
+  background: var(--ui-card-bg);
+  color: var(--ui-text-1);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.ps-calib-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 60;
+  cursor: crosshair;
+  background: rgba(0, 0, 0, 0.14);
+}
+
+.ps-calib-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.ps-calib-banner {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: rgba(18, 18, 20, 0.88);
+  color: #fff;
+  font-size: 12.5px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
+  border: 1px solid rgba(249, 209, 119, 0.45);
+  white-space: nowrap;
+}
+
+.ps-inline-inp {
+  width: 82px;
+  height: 26px;
+  border-radius: 8px;
+  padding: 0 8px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  font-size: 12.5px;
+  outline: none;
+}

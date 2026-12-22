@@ -1,0 +1,99 @@
+/* ==========================================================================
+   工程资产瘦身与并发冲突保护样式 (studio/styles/deck-hygiene.css)
+   同心圆角：弹窗 28px / 24px → 卡片 16px → 行 10px
+   ========================================================================== */
+
+.dh-card {
+  margin: 0 16px 10px;
+  padding: 10px 12px;
+  border-radius: 16px;
+  background: var(--ui-card-bg);
+  border: 1px solid var(--ui-card-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dh-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.dh-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.dh-info strong {
+  font-size: 12.5px;
+  color: var(--ui-text-1);
+}
+
+.dh-sub {
+  font-size: 11.5px;
+  color: var(--ui-text-2);
+}
+
+.dh-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.dh-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--ui-divider);
+  max-height: 128px;
+  overflow-y: auto;
+}
+
+.dh-orphan-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--ui-text-2);
+  padding: 3px 6px;
+  border-radius: 6px;
+  background: var(--ui-ctrl-bg);
+}
+
+.dh-orphan-row strong {
+  font-weight: 600;
+  color: var(--st-warn-fg, #9A5504);
+}
+
+.modal-box.modal-conflict {
+  width: min(460px, 92vw);
+  border-radius: 24px;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.dh-cf-head strong {
+  font-size: 15px;
+  color: var(--st-err-fg, #C8232C);
+}
+
+.dh-cf-desc {
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--ui-text-2);
+}
+
+.dh-cf-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 4px;
+}

@@ -1,0 +1,652 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="black-gold">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Landscape PPT Studio · 公司景观方案 1:1 编辑台</title>
+  <link rel="stylesheet" href="styles/tokens.css" />
+  <link rel="stylesheet" href="styles/studio.css" />
+  <link rel="stylesheet" href="styles/liquid-glass.css" />
+  <link rel="stylesheet" href="styles/folder-ingest.css" />
+  <link rel="stylesheet" href="styles/slot-image-gen.css" />
+  <link rel="stylesheet" href="styles/speaker-notes.css" />
+  <link rel="stylesheet" href="styles/revision-hub.css" />
+  <link rel="stylesheet" href="styles/deck-hygiene.css" />
+  <link rel="stylesheet" href="styles/project-hub.css" />
+  <link rel="stylesheet" href="styles/plan-scale.css" />
+  <link rel="stylesheet" href="styles/variables-ui.css" />
+  <link rel="icon" href="data:," />
+</head>
+<body data-ui-mode="light" data-glass-material="thin">
+  <!-- 全视口光学折射摄影背景 + 可调柔化透明遮罩 -->
+  <div id="studioWallpaper" class="studio-wallpaper" aria-hidden="true"></div>
+  <div id="studioWallVeil" class="studio-wall-veil" aria-hidden="true"></div>
+
+  <!-- ================= 顶部三岛式悬浮液态玻璃导航栏 ================= -->
+  <header class="qa-toolbar">
+    <!-- 左岛：定制建筑景观 Logo + 全局皮肤/底图联动 + 呼吸保存指示 -->
+    <div class="qa-group qa-capsule">
+      <div class="brand-lockup" title="点击打开方案大厅 · 可视化新建向导 / 跨方案抽页 / 多语言派生">
+        <span id="studioLogoMount"></span>
+        <span class="qa-brand-tag">Landscape Studio ▾</span>
+      </div>
+      <span class="qa-vsep"></span>
+      <select id="themeSelect" class="qa-select" title="全局配色与模板套系联动">
+        <option value="black-gold">2026 黑金鎏光</option>
+        <option value="sandstone-gold">2026 暖沙雅韵</option>
+        <option value="emerald-gold">2025 深翠鎏金</option>
+        <option value="obsidian-amber">2025 玄墨暖金</option>
+        <option value="deep-teal-gold">2025 深海青金</option>
+        <option value="obsidian-green">2025 炭黑森绿</option>
+      </select>
+      <select id="globalBgSelect" class="qa-select" title="全局模板底图（同步封面/目录/章节/封底）"></select>
+      <span id="saveStatus" class="save-pill">已自动保存</span>
+    </div>
+
+    <!-- 中岛：撤销重做 + 翻页计步 + 专业工具簇（圈注 / 抽旧PPT / 快照 / 体检） -->
+    <div class="qa-group qa-capsule">
+      <button id="btnUndo" class="qa-btn icon-pill" title="撤销 (Ctrl+Z)" disabled data-ico="undo"></button>
+      <button id="btnRedo" class="qa-btn icon-pill" title="重做 (Ctrl+Y)" disabled data-ico="redo"></button>
+      <span class="qa-vsep"></span>
+      <button id="btnPrev" class="qa-btn icon-pill" title="上一页 (←)" data-ico="chevLeft"></button>
+      <span id="slideCounter" class="qa-counter">01 / 18</span>
+      <button id="btnNext" class="qa-btn icon-pill" title="下一页 (→)" data-ico="chevRight"></button>
+      <span class="qa-vsep"></span>
+      <button id="btnAddFreeText" class="qa-btn" title="在当前页自由新增独立文本框（支持拖拽/缩放/全样式编辑）"><b style="font-family:Georgia,serif;font-size:13px;line-height:1;">T</b><span class="btn-lbl-opt">加文字</span></button>
+      <button id="btnAddFreeImg" class="qa-btn" title="在当前页自由贴入独立图片（支持拖拽/缩放/圆角/调色）" data-ico="batchImg"><span class="btn-lbl-opt">加图片</span></button>
+      <button id="btnAnnotate" class="qa-btn" title="修改圈注层（任意页叠加红框/圆圈/引线标注，原生导出 PPTX）" data-ico="annotate"><span class="btn-lbl-opt">圈注</span></button>
+      <button id="btnRevisionHub" class="qa-btn" title="甲方多轮改稿闭环：纪要拆单 / 网页审稿回流 / 演示画笔转待办 / 一键生成 T05B/T06" data-ico="preflight"><span class="btn-lbl-opt">改稿</span><span id="revOpenBadge" class="rv-top-badge" hidden></span></button>
+      <button id="btnImportFolder" class="qa-btn" data-state="default" title="导入项目文件夹" aria-label="导入项目文件夹" data-ico="importFolder"><span class="btn-lbl-opt">导入文件夹</span></button>
+      <button id="btnImportPptx" class="qa-btn" title="从历史公司 .pptx 逆向抽页导入并自动适配当前皮肤" data-ico="importPptx"><span class="btn-lbl-opt">导入旧PPT</span></button>
+      <button id="btnSnapshots" class="qa-btn" title="文件保存、备份、另存为、多版本记录与跨设备 .lppt 工程包 (⌘S 立即保存)" data-ico="snapshots"><span class="btn-lbl-opt">文件与版本</span><span id="fvTopVerBadge" class="fv-top-ver"></span></button>
+      <button id="btnPreflight" class="qa-btn" title="汇报前一键出图体检（查占位字/溢出/低清图/空图例）" data-ico="preflight"><span class="btn-lbl-opt">体检</span></button>
+    </div>
+
+    <!-- 右岛：昼夜模式 + 折射背景 + 视图控制 + 纯净水滴主按钮 -->
+    <div class="qa-group qa-capsule">
+      <button id="btnUiMode" class="qa-btn icon-pill" title="切换白天模式 / 黑夜模式" data-ico="sun"></button>
+      <div class="bg-picker-wrap">
+        <button id="btnStudioBg" class="qa-btn icon-pill active" title="更换网页折射背景、同步 PPT 底图及调节遮罩与玻璃通透度" data-ico="wallpaper"></button>
+        <div id="bgPickerPop" class="bg-picker-pop">
+          <div class="bg-pop-hd">
+            <strong>画布背景与通透度</strong>
+            <span class="insp-hint" id="bgActiveLabel">暖白画廊</span>
+          </div>
+          <div class="bg-solid-section">
+            <span class="bg-solid-label">纯色背景（Apple 暖中性色 · 零冷灰偏色）</span>
+            <div id="bgSolidRow" class="bg-solid-row"></div>
+            <div id="bgCustomSolidPanel" class="bg-custom-tuner">
+              <div class="bg-tuner-head">
+                <div class="bg-tuner-hex-wrap">
+                  <span id="bgTunerPreview" class="bg-tuner-preview"></span>
+                  <input id="bgTunerHex" type="text" class="bg-tuner-hex" maxlength="7" value="#F6F3EC" aria-label="纯色 HEX 色值" />
+                </div>
+                <label class="bg-tuner-native-btn" title="打开系统取色盘 / 吸管（支持连续拖拽）">
+                  <span>系统取色器</span>
+                  <input id="bgNativeColorInp" type="color" class="bg-solid-custom-inp" value="#F6F3EC" />
+                </label>
+              </div>
+              <div class="bg-tuner-row">
+                <span>色相</span>
+                <input id="bgTunerH" type="range" class="bg-tuner-range lg-slider-upgraded" min="0" max="360" step="1" value="42" />
+                <strong id="bgTunerHVal">42°</strong>
+              </div>
+              <div class="bg-tuner-row">
+                <span>饱和</span>
+                <input id="bgTunerS" type="range" class="bg-tuner-range lg-slider-upgraded" min="0" max="100" step="1" value="36" />
+                <strong id="bgTunerSVal">36%</strong>
+              </div>
+              <div class="bg-tuner-row">
+                <span>明度</span>
+                <input id="bgTunerL" type="range" class="bg-tuner-range lg-slider-upgraded" min="0" max="100" step="1" value="95" />
+                <strong id="bgTunerLVal">95%</strong>
+              </div>
+            </div>
+          </div>
+          <div class="bg-solid-section">
+            <span class="bg-solid-label">摄影与微光折射背景</span>
+            <div id="bgSwatchGrid" class="bg-pop-grid"></div>
+          </div>
+          <div class="bg-pop-mat">
+            <div class="bg-pop-mat-hd">
+              <span>光学玻璃材质</span>
+              <span id="glassEngineBadge" class="gpu-engine-badge">GPU 着色器</span>
+            </div>
+            <div id="glassMatSeg" class="bg-mat-seg">
+              <button type="button" class="insp-chip active" data-glass-mat="thin">轻盈薄晶</button>
+              <button type="button" class="insp-chip" data-glass-mat="regular">标准液态</button>
+              <button type="button" class="insp-chip" data-glass-mat="thick">厚晶透镜</button>
+            </div>
+          </div>
+          <div class="bg-pop-sliders">
+            <div class="insp-field">
+              <label><span>背景柔化遮罩</span><strong id="bgVeilVal">76%</strong></label>
+              <input id="bgVeilSlider" type="range" min="0" max="90" step="2" value="76" />
+            </div>
+            <div class="insp-field">
+              <label><span>主浮岛晶透度</span><strong id="glassClearVal">84%</strong></label>
+              <input id="glassClearSlider" type="range" min="16" max="96" step="2" value="84" />
+            </div>
+            <div class="insp-field">
+              <label><span>弹出菜单通透度</span><strong id="overlayClearVal">62%</strong></label>
+              <input id="overlayClearSlider" type="range" min="16" max="92" step="2" value="62" />
+            </div>
+          </div>
+        </div>
+      </div>
+      <span class="qa-vsep"></span>
+      <button id="btnThumbs" class="qa-btn icon-pill active" title="左侧缩略图栏 (T)" data-ico="sidebarLeft"></button>
+      <button id="btnGuides" class="qa-btn icon-pill" title="安全边距参考线 (R)" data-ico="guides"></button>
+      <button id="btnInspector" class="qa-btn icon-pill active" title="右侧属性编辑台 (I)" data-ico="sidebarRight"></button>
+      <button id="btnImmersive" class="qa-btn icon-pill" title="纯净全屏审校 (F)" data-ico="immersive"></button>
+      <button id="btnPresent" class="qa-btn" title="网页全屏汇报演示 (Shift+F5 当前页 / F5 从第 1 页 · 含激光笔/画笔/放大镜/目录条/可选 Netlify 发布)" data-ico="play"><span>演示</span></button>
+      <span class="qa-vsep"></span>
+      <div class="export-wrap">
+        <button id="btnExportMenu" class="qa-btn primary" data-ico="exportDoc"><span>导出 PPTX</span></button>
+        <div id="exportMenu" class="export-menu">
+          <button id="btnExportCompact">
+            <span class="em-t">汇报高清版 .pptx（推荐）</span>
+            <span class="em-s">全原生矢量 + 共享多母版 + 智能压缩大图</span>
+          </button>
+          <button id="btnExportOriginal">
+            <span class="em-t">原图定稿版 .pptx</span>
+            <span class="em-s">全原生矢量 + 共享多母版 + 无损原图 + 原生讲稿备注</span>
+          </button>
+          <button id="btnExportPdfPrint">
+            <span class="em-t">高清 PDF · A3 印刷原画版（推荐发审）</span>
+            <span class="em-s">1:1 527.98×296.99mm 矢量字 + 全分辨率原图，永不缺字体</span>
+          </button>
+          <button id="btnExportPdfCompact">
+            <span class="em-t">高清 PDF · 微信审图压缩版</span>
+            <span class="em-s">自动优化大图体积，适合微信群与邮件快速发审</span>
+          </button>
+          <button id="btnExportPdfHandout">
+            <span class="em-t">汇报讲义 PDF（A4 横版 · 含每页讲稿）</span>
+            <span class="em-s">左侧 16:9 画面 + 右侧主创汇报讲稿，适合打印与预演</span>
+          </button>
+          <button id="btnPrintPdf">
+            <span class="em-t">浏览器快速打印预览</span>
+            <span class="em-s">调用系统打印弹窗（自动隐藏隐藏页）</span>
+          </button>
+          <button id="btnExportBundle">
+            <span class="em-t">跨设备便携工程包 (.lppt)</span>
+            <span class="em-s">含 deck.json + 全部图片 + 库依赖 + 多版本记录，任意设备用 Skill 直接打开</span>
+          </button>
+          <button id="btnOpenWebPublish">
+            <span class="em-t">发布在线汇报网页 (Netlify · 可选)</span>
+            <span class="em-s">打包独立网页演示包，一键部署至 Netlify 生成分享链接</span>
+          </button>
+          <button id="btnOpenLocalize">
+            <span class="em-t">多语言派生副本（港台繁体 / 双语 / 纯英）</span>
+            <span class="em-s">生成独立语言工程副本，自动转换术语并收敛英文字号，不破坏中文母稿</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <button id="btnExitImmersive" class="qa-btn qa-exit-immersive">退出纯净预览 (F / Esc)</button>
+
+  <!-- 隐藏上传控件 -->
+  <input type="file" id="singleImgUpload" accept="image/*" style="display:none" />
+  <input type="file" id="freeImgUpload" accept="image/*" style="display:none" />
+  <input type="file" id="multiRenderUpload" accept="image/*" multiple style="display:none" />
+  <input type="file" id="t11aBatchUpload" accept="image/*" multiple style="display:none" />
+  <input type="file" id="globalBgUpload" accept="image/*" style="display:none" />
+  <input type="file" id="masterplanUpload" accept="image/*" style="display:none" />
+  <input type="file" id="logoUpload" accept="image/*" style="display:none" />
+  <input type="file" id="excelUpload" accept=".xlsx,.csv,.txt" style="display:none" />
+  <input type="file" id="pptxImportUpload" accept=".pptx" style="display:none" />
+
+  <!-- ================= 三栏悬浮液态玻璃工作区 ================= -->
+  <div class="workspace">
+    <!-- 左栏：macOS 液态玻璃浮岛缩略图栏（支持章节折叠 + 网格总览 + 收藏经典页） -->
+    <aside id="thumbSidebar" class="thumb-sidebar">
+      <div class="thumb-actions">
+        <button id="btnAddSlide" class="qa-btn primary" title="插入 16 类标准母版或经典页收藏夹" data-ico="plus"><span>新增页</span></button>
+        <button id="btnBatchRenders" class="qa-btn icon-only" title="批量拖选多张效果图一键生成连续 T10 页" data-ico="batchImg"></button>
+        <button id="btnGridOverview" class="qa-btn icon-only" title="全套网格总览（适合 60~150 页大方案调序）" data-ico="grid"></button>
+      </div>
+      <div id="thumbList" class="thumb-list"></div>
+    </aside>
+
+    <!-- 中栏：16:9 严格锁定 1920x1080 舞台 -->
+    <main class="stage-viewport">
+      <!-- 轻量「修改圈注层」悬浮液态玻璃条（仅开启圈注时可见） -->
+      <div id="annBar" class="ann-toolbar">
+        <button class="qa-btn active" data-ann-tool="select" data-ico="cursor"><span>选择/删</span></button>
+        <button class="qa-btn" data-ann-tool="rect" data-ico="rect"><span>红框</span></button>
+        <button class="qa-btn" data-ann-tool="ellipse" data-ico="ellipse"><span>圆圈</span></button>
+        <button class="qa-btn" data-ann-tool="callout" data-ico="callout"><span>引线标注</span></button>
+        <span class="ann-sep"></span>
+        <button class="ann-clr active" data-ann-clr="#FF3B30" style="background:#FF3B30" title="审校红"></button>
+        <button class="ann-clr" data-ann-clr="#F9D177" style="background:#F9D177" title="鎏金黄"></button>
+        <button class="ann-clr" data-ann-clr="#00E5FF" style="background:#00E5FF" title="高亮青"></button>
+        <span class="ann-sep"></span>
+        <button id="btnAnnExit" class="qa-btn primary">完成</button>
+      </div>
+
+      <div id="slideScaler" class="slide-scaler">
+        <div class="qa-guides" aria-hidden="true">
+          <div class="qa-guide-v" style="left:1.9%"><span class="qa-guide-tag" style="top:6px;left:4px;">L 1.9%</span></div>
+          <div class="qa-guide-v" style="left:50.0%;border-color:rgba(249,209,119,0.55)"><span class="qa-guide-tag" style="top:6px;left:4px;background:#F9D177">Center 50%</span></div>
+          <div class="qa-guide-v" style="left:98.0%"><span class="qa-guide-tag" style="top:6px;right:4px;">R 98%</span></div>
+          <div class="qa-guide-h" style="top:4.5%"><span class="qa-guide-tag" style="left:360px;top:-10px;">Header 4.5%</span></div>
+          <div class="qa-guide-h" style="top:8.4%"><span class="qa-guide-tag" style="left:360px;top:-10px;">En 8.4%</span></div>
+          <div class="qa-guide-h" style="top:12.0%;border-color:rgba(155,187,89,0.75)"><span class="qa-guide-tag" style="left:360px;top:-10px;background:#9BBB59">Content 12%</span></div>
+          <div class="qa-guide-h" style="top:92.6%"><span class="qa-guide-tag" style="left:60px;top:-10px;">Disclaimer 92.6%</span></div>
+          <div class="qa-guide-h" style="top:95.2%"><span class="qa-guide-tag" style="left:240px;top:-10px;">Footer 95.2%</span></div>
+        </div>
+        <div id="deck"></div>
+      </div>
+
+      <!-- 悬浮大模型对话 & 语音改页液态玻璃胶囊（紧贴幻灯片画布下方居中） -->
+      <div id="aiDock" class="ai-dock">
+        <div id="aiDrawer" class="ai-drawer">
+          <div class="ai-drawer-head">
+            <div style="display:flex;align-items:center;gap:8px;">
+              <span class="ai-spark" data-ico="spark"></span>
+              <strong style="font-size:12.5px;color:var(--ui-text-1);">AI 语音改页助手</strong>
+              <span id="aiSlideTag" class="ai-slide-tag">P01 · T01</span>
+              <span id="aiEngineTag" class="ai-engine-tag">就绪</span>
+            </div>
+            <div style="display:flex;gap:5px;">
+              <button id="btnAiClear" class="qa-btn" style="height:24px;font-size:11px;padding:0 10px;">清空</button>
+              <button id="btnAiCloseDrawer" class="qa-btn" style="height:24px;font-size:11px;padding:0 10px;">收起</button>
+            </div>
+          </div>
+          <div id="aiQuickChips" class="ai-quick-chips"></div>
+          <div id="aiMessages" class="ai-messages"></div>
+        </div>
+
+        <div id="aiSettingsPop" class="ai-settings-pop">
+          <div class="ai-drawer-head">
+            <strong style="font-size:12.5px;color:var(--ui-text-1);">宿主 Agent 联动与语音引擎</strong>
+            <button id="btnAiCloseCfg" class="qa-btn" style="height:24px;font-size:11px;padding:0 10px;">关闭</button>
+          </div>
+          <div class="ai-cfg-body">
+            <div class="insp-field">
+              <label><span>联动引擎模式</span><span id="aiDetectedBadge" class="ai-engine-tag">检测宿主中...</span></label>
+              <select id="aiCfgMode">
+                <option value="host-session">当前宿主 Agent 会话联动（默认 · 通用）</option>
+                <option value="agent">独立调用本机 CLI Agent（可选）</option>
+                <option value="custom">自定义外部 OpenAI 兼容接口</option>
+              </select>
+            </div>
+            <div class="insp-field" id="aiLocalAgentRow">
+              <label><span>独立本机 CLI 选项（仅「独立调用」模式生效）</span></label>
+              <select id="aiCfgLocalAgent">
+                <option value="auto">自动优先启动宿主 CLI</option>
+                <option value="agy">Antigravity CLI (agy)</option>
+                <option value="codex">Codex CLI（本机免 API 直连）</option>
+                <option value="claude">Claude Code（本机免 API 直连）</option>
+                <option value="gemini">Gemini CLI（本机免 API 直连）</option>
+              </select>
+            </div>
+            <div class="insp-row-2">
+              <div class="insp-field">
+                <label>语音识别引擎</label>
+                <select id="aiCfgVoice">
+                  <option value="whisper">本地 GPU Whisper（离线稳）</option>
+                  <option value="browser">浏览器实时语音（Chrome/Edge）</option>
+                </select>
+              </div>
+              <label class="lg-switch-row" style="font-size:11.5px;color:var(--ui-text-2);margin-top:16px;">
+                <input id="aiCfgAutoSend" type="checkbox" checked /> 说完自动发送修改
+              </label>
+            </div>
+            <label class="lg-switch-row" style="font-size:11.5px;color:var(--ui-text-2);">
+              <input id="aiCfgAutoCopyHost" type="checkbox" checked /> 宿主联动时自动复制指令（⌘V 直贴 Antigravity / WorkBuddy 当前对话）
+            </label>
+            <details style="border-top:1px solid var(--ui-divider);padding-top:8px;">
+              <summary style="font-size:11.5px;color:var(--ui-text-2);cursor:pointer;user-select:none;">高级选项：外部自定义 OpenAI 接口参数（默认关闭）</summary>
+              <div style="display:flex;flex-direction:column;gap:7px;margin-top:8px;">
+                <div class="insp-chip-row" id="aiProviderPresets">
+                  <button type="button" class="insp-chip" data-prov="deepseek">DeepSeek</button>
+                  <button type="button" class="insp-chip" data-prov="qwen">通义千问</button>
+                  <button type="button" class="insp-chip" data-prov="ollama">本地 Ollama</button>
+                </div>
+                <div class="insp-field"><label>Base URL</label><input id="aiCfgBaseUrl" type="text" placeholder="https://api.deepseek.com/v1" /></div>
+                <div class="insp-row-2">
+                  <div class="insp-field"><label>Model ID</label><input id="aiCfgModel" type="text" placeholder="deepseek-chat" /></div>
+                  <div class="insp-field"><label>API Key</label><input id="aiCfgKey" type="password" placeholder="sk-... (仅自定义模式需要)" /></div>
+                </div>
+              </div>
+            </details>
+            <button id="btnAiSaveCfg" class="qa-btn primary insp-btn-full">保存设置</button>
+          </div>
+        </div>
+
+        <div class="ai-dock-bar">
+          <button id="btnAiToggleDrawer" class="ai-icon-btn spark" title="展开/收起对话记录与快捷指令" data-ico="spark"></button>
+          <button id="btnAiMic" class="ai-icon-btn mic" title="点击开始/停止语音修改 (Alt+M)" data-ico="mic"></button>
+          <input id="aiChatInput" class="ai-input" type="text" placeholder="语音或输入改页指令，如：把标题改成「江南诗韵」或换深海青金皮肤..." autocomplete="off" />
+          <span id="aiVoiceStatus" class="ai-voice-status"></span>
+          <button id="btnAiSend" class="ai-send-btn" title="发送修改指令 (Enter)" data-ico="send"><span>发送</span></button>
+          <button id="btnAiSettings" class="ai-icon-btn" title="配置大模型 API 与语音引擎" data-ico="sliders"></button>
+          <button id="btnAiMinimize" class="ai-icon-btn" title="收起/展开悬浮窗" data-ico="minus"></button>
+        </div>
+      </div>
+
+      <div id="slideMetaBar" class="slide-meta-bar">
+        <span class="code" id="metaCode">T01</span>
+        <span id="metaName">封面页</span>
+        <span style="opacity:.35">·</span>
+        <span id="metaDesc">双击改字 · 拖图直换 · Ctrl+滚轮缩放 · 空格平移</span>
+      </div>
+
+      <div id="stageZoomBar" class="stage-zoom-bar" title="画布缩放与平移控制（Ctrl+滚轮缩放，空格+左键或中键拖拽平移）">
+        <button id="btnZoomOut" class="zoom-btn" title="缩小 (Ctrl + -)" data-ico="minus"></button>
+        <select id="stageZoomSelect" class="zoom-select" title="选择缩放比例">
+          <option value="fit">适应窗口</option>
+          <option value="0.5">50%</option>
+          <option value="0.75">75%</option>
+          <option value="1">100%</option>
+          <option value="1.25">125%</option>
+          <option value="1.5">150%</option>
+          <option value="2">200%</option>
+        </select>
+        <span id="stageZoomPct" class="zoom-pct">适应</span>
+        <button id="btnZoomIn" class="zoom-btn" title="放大 (Ctrl + +)" data-ico="plus"></button>
+        <button id="btnZoomFit" class="zoom-btn fit" title="重置为适应窗口 (Ctrl + 0)">适应</button>
+      </div>
+    </main>
+
+    <!-- 右栏：悬浮液态玻璃动态属性编辑台 -->
+    <aside id="inspectorPanel" class="inspector-panel">
+      <div class="insp-head">
+        <div id="inspTitle" class="insp-head-title">属性编辑台</div>
+        <div class="insp-head-sub">所有修改实时自动落盘至本地 deck.json</div>
+      </div>
+      <div id="inspBody" class="insp-body"></div>
+    </aside>
+  </div>
+
+  <!-- 弹窗 1：新增页（双标签：13 类标准母版缩略图 / 经典页收藏夹） -->
+  <div id="addModal" class="modal-backdrop">
+    <div class="modal-box modal-wide">
+      <div class="modal-head">
+        <div class="modal-tabs">
+          <button id="tabStdArchetypes" class="modal-tab active">16 类标准母版</button>
+          <button id="tabSavedSlides" class="modal-tab" data-ico="starFilled"><span>经典页收藏夹</span> <span id="savedSlidesCount" class="tab-badge">0</span></button>
+        </div>
+        <button id="btnCloseAddModal" class="qa-btn icon-pill" title="关闭" data-ico="close"></button>
+      </div>
+      <div id="addModalGrid" class="modal-grid arch-visual-grid"></div>
+      <div id="savedSlidesPane" class="modal-grid" style="display:none;"></div>
+    </div>
+  </div>
+
+  <!-- 弹窗 2：旧项目 .pptx 逆向抽页导入器 -->
+  <div id="pptxImportModal" class="modal-backdrop">
+    <div class="modal-box modal-wide">
+      <div class="modal-head">
+        <h3>旧项目 .pptx 逆向抽页导入（自动提取图文/表格/彩平母版）</h3>
+        <button id="btnCloseImportModal" class="qa-btn icon-pill" title="关闭" data-ico="close"></button>
+      </div>
+      <div class="modal-toolbar">
+        <button id="btnPickPptxFile" class="qa-btn primary">选择本地 .pptx 文件...</button>
+        <select id="importModeSelect" class="qa-select">
+          <option value="smart">智能转标准母版（自动适配当前皮肤与页脚）</option>
+          <option value="fidelity">全保真兼容导入（原位置保留图文，零改动）</option>
+        </select>
+        <button id="btnImpSelectAll" class="qa-btn" disabled>全选 / 取消</button>
+        <span id="impStatusText" class="insp-hint" style="margin-left:auto;">请选择任意公司历史方案 .pptx 文件</span>
+      </div>
+      <div id="pptxImportList" class="import-slide-grid"></div>
+      <div class="modal-foot">
+        <span id="impSelCount" class="insp-hint">已勾选 0 页</span>
+        <button id="btnCommitPptxImport" class="qa-btn primary" disabled>确认导入勾选页面到当前位置</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 弹窗 3：文件保存管理、多版本记录与跨设备 .lppt 工程包中心 -->
+  <div id="snapshotsModal" class="modal-backdrop">
+    <div class="modal-box modal-wide">
+      <div class="modal-head">
+        <div class="modal-tabs">
+          <button id="tabFvFile" class="modal-tab active">文件与另存</button>
+          <button id="tabSnapMilestones" class="modal-tab">多版本记录</button>
+          <button id="tabFvPortable" class="modal-tab">跨设备 .lppt</button>
+          <button id="tabSnapHistoryImgs" class="modal-tab">历史旧图库</button>
+        </div>
+        <button id="btnCloseSnapModal" class="qa-btn icon-pill" title="关闭" data-ico="close"></button>
+      </div>
+
+      <!-- Tab 1: 文件保存、本地备份、另存为、另存为副本、最近项目 -->
+      <div id="fvFilePane" class="modal-pane fv-pane">
+        <div id="fvProjectSummary" class="fv-summary-card"></div>
+        <div class="fv-action-grid">
+          <div class="fv-card">
+            <div class="fv-card-title">立即保存（⌘S / Ctrl+S）</div>
+            <div class="insp-hint">实时落盘 deck.json 并同步更新跨设备工程清单 manifest.json。</div>
+            <div class="fv-btn-row">
+              <button type="button" id="fvBtnSaveNow" class="qa-btn primary">立即保存</button>
+              <button type="button" id="fvBtnSaveMilestone" class="qa-btn">保存并记里程碑</button>
+            </div>
+          </div>
+
+          <div class="fv-card">
+            <div class="fv-card-title">本地一键备份（backups/）</div>
+            <div class="insp-hint">在工程 backups/ 目录生成带时间戳的 .lppt 完整备份包并写入版本记录。</div>
+            <input id="fvBackupLabel" type="text" class="fv-inp" placeholder="备份备注（可选，如：汇报前定稿）" />
+            <div class="fv-btn-row">
+              <button type="button" id="fvBtnBackupNow" class="qa-btn primary">生成本地备份 (.lppt)</button>
+            </div>
+          </div>
+
+          <div class="fv-card">
+            <div class="fv-card-title">另存为（切换到新工程）</div>
+            <div class="insp-hint">完整克隆图文素材与多版本记录至新目录，并立刻切换当前工作区到新工程。</div>
+            <input id="fvSaveAsName" type="text" class="fv-inp" placeholder="新工程名称" />
+            <input id="fvSaveAsDir" type="text" class="fv-inp" placeholder="保存父目录（留空则与当前工程同级）" />
+            <div class="fv-btn-row">
+              <button type="button" id="fvBtnSaveAs" class="qa-btn primary">另存为并切换打开</button>
+            </div>
+          </div>
+
+          <div class="fv-card">
+            <div class="fv-card-title">另存为副本（保留当前编辑）</div>
+            <div class="insp-hint">生成独立本地目录副本或下载 .lppt 便携副本，当前工作区不受影响。</div>
+            <input id="fvSaveCopyName" type="text" class="fv-inp" placeholder="副本名称" />
+            <input id="fvSaveCopyDir" type="text" class="fv-inp" placeholder="副本父目录（留空则与当前工程同级）" />
+            <div class="fv-btn-row">
+              <button type="button" id="fvBtnSaveCopy" class="qa-btn">另存本地目录副本</button>
+              <button type="button" id="fvBtnDownloadCopyPkg" class="qa-btn">下载 .lppt 副本</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="fv-dual-lists">
+          <div class="fv-card">
+            <div class="fv-card-title">本机本地备份包（backups/）</div>
+            <div id="fvBackupList" class="fv-mini-list"></div>
+          </div>
+          <div class="fv-card">
+            <div class="fv-card-title">本机最近方案（一键切换）</div>
+            <div id="fvRecentList" class="fv-mini-list"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 2: 多版本记录与逐页 Diff 对比 -->
+      <div id="snapMilestonesPane" class="modal-pane fv-pane" style="display:none;">
+        <div class="fv-ver-create">
+          <input id="snapNameInput" type="text" class="fv-inp" placeholder="版本名称，如：V2 甲方评审修改 / V3 终稿定版..." />
+          <input id="snapNoteInput" type="text" class="fv-inp" placeholder="变更备注（可选）：记录本轮核心调整点..." />
+          <button id="btnSaveSnapshot" class="qa-btn primary">保存为新版本</button>
+        </div>
+        <div id="fvVerFilters" class="fv-filter-row">
+          <button type="button" class="insp-chip active" data-vfilter="all">全部版本</button>
+          <button type="button" class="insp-chip" data-vfilter="manual">手动里程碑</button>
+          <button type="button" class="insp-chip" data-vfilter="auto">自动留痕</button>
+          <button type="button" class="insp-chip" data-vfilter="backup">备份 / 保护点</button>
+        </div>
+        <div id="snapList" class="snap-list"></div>
+      </div>
+
+      <!-- Tab 3: 跨设备 .lppt 便携工程包导出与打开 -->
+      <div id="fvPortablePane" class="modal-pane fv-pane" style="display:none;">
+        <div class="fv-card">
+          <div class="fv-card-title">打包发送至另一台设备（.lppt 跨设备标准工程包）</div>
+          <div class="insp-hint">遵循 <code>landscape-ppt-package v1.0</code> 规范：单文件封装 <code>manifest.json</code> + <code>deck.json</code> + 项目全部 <code>assets/</code> + 公共库依赖 + 完整多版本记录。发到任意安装了本 Skill 的 Mac / Windows 设备即可零缺图继续编辑。</div>
+          <div class="fv-check-row">
+            <label><input id="fvOptIncHistory" type="checkbox" checked /> 包含完整多版本历史记录 (history/)</label>
+            <label><input id="fvOptIncLib" type="checkbox" checked /> 内嵌所引用的公共素材库依赖 (bundled-library/ · 跨设备 0 破图)</label>
+          </div>
+          <div class="fv-btn-row">
+            <button type="button" id="fvBtnExportPortable" class="qa-btn primary">打包并下载 .lppt 工程包</button>
+          </div>
+        </div>
+
+        <div class="fv-card">
+          <div class="fv-card-title">打开其他设备发来的 .lppt 工程包</div>
+          <div id="fvPkgDropZone" class="fv-dropzone">
+            <div>拖拽 <code>.lppt</code> 或 <code>.zip</code> 工程包到此，或点击选择本地文件</div>
+            <button type="button" id="fvBtnPickPkg" class="qa-btn">选择 .lppt / .zip 文件...</button>
+            <input id="fvPkgFileInput" type="file" accept=".lppt,.zip" style="display:none" />
+          </div>
+          <div id="fvPkgPreview" class="fv-pkg-preview" style="display:none;"></div>
+          <div class="fv-btn-row">
+            <button type="button" id="fvBtnOpenPkgNew" class="qa-btn primary" disabled>解压为新项目并打开（推荐）</button>
+            <button type="button" id="fvBtnOpenPkgReplace" class="qa-btn" disabled>覆盖当前项目（自动先建保护点）</button>
+          </div>
+          <div class="insp-hint" style="margin-top:4px;">另一台设备终端/Agent 快捷打开方式：直接把 <code>.lppt</code> 文件发给搭载 <code>landscape-ppt</code> Skill 的 Agent，或执行 <code>node server/serve.mjs --open &lt;路径.lppt&gt;</code>。</div>
+        </div>
+      </div>
+
+      <!-- Tab 4: 历史旧图库 -->
+      <div id="snapHistoryImgsPane" class="modal-pane" style="display:none;">
+        <div class="insp-hint" style="margin-bottom:8px;">每次更换全局总平或效果图时，被替换的旧图会自动留存在这里；在 T05B / T06 对比页可直接一键调用为“修改前”旧图。</div>
+        <div id="historyImgsGrid" class="history-imgs-grid"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 弹窗 4：汇报前一键出图体检 -->
+  <div id="preflightModal" class="modal-backdrop">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h3>汇报前一键出图体检（占位字 · 溢出 · 破图/低清 · T09 闭环）</h3>
+        <div style="display:flex;gap:6px;">
+          <button id="btnRerunPreflight" class="qa-btn">重新扫描</button>
+          <button id="btnClosePreflightModal" class="qa-btn icon-pill" title="关闭" data-ico="close"></button>
+        </div>
+      </div>
+      <div id="preflightSummary" class="preflight-summary"></div>
+      <div id="preflightList" class="preflight-list"></div>
+    </div>
+  </div>
+
+  <!-- 弹窗 5：全套幻灯片网格总览（60~150 页大方案全局调序） -->
+  <div id="gridOverviewModal" class="modal-backdrop">
+    <div class="modal-box modal-full">
+      <div class="modal-head">
+        <h3>全套幻灯片网格总览（单击跳转 · 拖拽排序 · 鸟瞰整套节奏）</h3>
+        <button id="btnCloseGridModal" class="qa-btn icon-pill" title="关闭" data-ico="close"></button>
+      </div>
+      <div id="gridOverviewBody" class="overview-grid"></div>
+    </div>
+  </div>
+
+  <!-- 弹窗 6：可选 · 在线汇报网页导出 & Netlify 一键部署 -->
+  <div id="webPublishModal" class="modal-backdrop">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h3>发布在线汇报网页（可选 · 一个链接完成远程汇报）</h3>
+        <button id="btnCloseWebPublish" class="qa-btn icon-pill" title="关闭" data-ico="close"></button>
+      </div>
+      <div class="modal-pane fv-pane">
+        <div class="fv-card">
+          <div class="fv-card-title">方式一：零配置下载静态网页包（支持 Netlify Drop 5 秒上线）</div>
+          <div class="insp-hint">生成纯静态独立汇报包（含全部可见页、图片与 16:9 演示器，零后端依赖）。可直接双击或拖入 <a href="https://app.netlify.com/drop" target="_blank" rel="noopener" style="color:#0A84FF;">app.netlify.com/drop</a> 立即获取公开汇报链接。</div>
+          <div class="fv-btn-row">
+            <button type="button" id="wpBtnDownloadZip" class="qa-btn">下载静态网页演示包 (.zip)</button>
+            <a href="https://app.netlify.com/drop" target="_blank" rel="noopener" class="qa-btn" style="text-decoration:none;">打开 Netlify Drop ↗</a>
+          </div>
+        </div>
+
+        <div class="fv-card">
+          <div class="fv-card-title">方式二：一键直连 Netlify 自动部署（复用同一汇报链接）</div>
+          <div class="insp-hint">可选填入个人 Netlify Access Token（或使用本机已登录的 <code>netlify</code> CLI），一键打包并推送上线，后续修改可原链接热更新。</div>
+          <input id="wpTokenInp" type="password" class="fv-inp" placeholder="Netlify Personal Access Token（可选，首次填入后自动记住）" />
+          <div class="fv-ver-create" style="grid-template-columns:1fr 1fr;">
+            <input id="wpSiteNameInp" type="text" class="fv-inp" placeholder="自定义站点前缀（可选，如 abuja-villa）" />
+            <input id="wpSiteIdInp" type="text" class="fv-inp" placeholder="已有 Site ID（留空自动新建，填后原链接更新）" />
+          </div>
+          <div class="fv-btn-row">
+            <button type="button" id="wpBtnDeployNetlify" class="qa-btn primary">一键部署到 Netlify</button>
+          </div>
+          <div id="wpResultBox" class="fv-pkg-preview" style="display:none;"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= 全屏影院汇报演示覆盖层 (Presenter Mode) ================= -->
+  <div id="presenterOverlay" class="pres-overlay" aria-hidden="true">
+    <div id="presProgressTrack" class="pres-progress-track"><div id="presProgressFill" class="pres-progress-fill"></div></div>
+    <div id="presStageWrap" class="pres-stage-wrap">
+      <div id="presStageSlot" class="pres-stage-slot"></div>
+      <canvas id="presInkCanvas" class="pres-ink-canvas" width="1920" height="1080"></canvas>
+    </div>
+    <div id="presLaserTrail" class="pres-laser-trail"></div>
+    <div id="presLaserDot" class="pres-laser-dot"></div>
+    <div id="presLoupe" class="pres-loupe"><div class="pres-loupe-inner"></div></div>
+    <div id="presBlackout" class="pres-blackout" data-mode="none"><span>休场中 · 点击或按任意键恢复汇报</span></div>
+    <div id="presFilmstrip" class="pres-filmstrip">
+      <div id="presFilmstripList" class="pres-filmstrip-list"></div>
+    </div>
+    <div id="presNotesCard" class="pres-notes-card" aria-hidden="true">
+      <div class="pres-notes-hd">
+        <span id="presNotesMeta">主创汇报提词卡</span>
+        <div class="pres-notes-tools">
+          <button type="button" id="presNotesSmaller" title="缩小字号">A-</button>
+          <button type="button" id="presNotesLarger" title="放大字号">A+</button>
+          <button type="button" id="presNotesClose" title="收起提词卡 (N)">✕</button>
+        </div>
+      </div>
+      <div id="presNotesBody" class="pres-notes-body"></div>
+    </div>
+    <div id="presCapturePop" class="pres-capture-pop" aria-hidden="true">
+      <div class="pres-capture-hd">
+        <span id="presCaptureTitle">保存本页现场意见为改稿待办</span>
+        <button type="button" id="presCaptureClose" class="pres-btn" style="height:24px;padding:0 8px;">关闭</button>
+      </div>
+      <textarea id="presCaptureInput" class="pres-capture-inp" placeholder="输入现场记录的甲方/领导修改意见（将自动把当前画笔圈画区域转为编辑态红框圈注并写入改稿闭环清单）..."></textarea>
+      <div class="pres-capture-foot">
+        <span id="presCaptureHint" class="pres-capture-hint">快捷键 ⌘/Ctrl+Enter 快速保存</span>
+        <button type="button" id="presCaptureSave" class="qa-btn primary" style="height:28px;padding:0 12px;">存为改稿待办</button>
+      </div>
+    </div>
+    <div id="presHud" class="pres-hud" data-glass-tone="on-dark">
+      <button type="button" id="presBtnHome" class="pres-btn" title="回到第 1 页 (Home)">首页</button>
+      <button type="button" id="presBtnPrev" class="pres-btn ico" title="上一页 (←)">‹</button>
+      <button type="button" id="presCounterBtn" class="pres-counter" title="展开缩略图快速跳转 (G)">01 / 24</button>
+      <button type="button" id="presBtnNext" class="pres-btn ico" title="下一页 (→ / Space)">›</button>
+      <span id="presSlideTitle" class="pres-title"></span>
+      <span class="pres-sep"></span>
+      <button type="button" id="presBtnLaser" class="pres-btn" title="红宝石激光笔 (L)">激光笔</button>
+      <button type="button" id="presBtnPen" class="pres-btn" title="汇报现场画笔圈注 (P)">画笔</button>
+      <button type="button" id="presBtnPenColor" class="pres-btn ico" style="display:none;" title="切换画笔颜色"></button>
+      <button type="button" id="presBtnClearInk" class="pres-btn" style="display:none;" title="清除本页笔迹 (C)">清笔</button>
+      <button type="button" id="presBtnCaptureRev" class="pres-btn" title="将本页画笔圈注与现场意见存为改稿待办 (K)">存待办</button>
+      <button type="button" id="presBtnNotes" class="pres-btn" title="展开/收起本页汇报提词卡 (N)">提词</button>
+      <button type="button" id="presBtnLoupe" class="pres-btn" title="2.2x 局部放大镜 (Z)">放大镜</button>
+      <button type="button" id="presBtnFilmstrip" class="pres-btn" title="缩略图快速跳转条 (G)">目录条</button>
+      <button type="button" id="presBtnBlackout" class="pres-btn" title="黑屏休场 (B / W 白屏)">黑屏</button>
+      <button type="button" id="presBtnTrans" class="pres-btn" title="切换转场效果：溶图 / 滑动 / 直切">转场·溶图</button>
+      <span class="pres-sep"></span>
+      <span id="presTimer" class="pres-timer" title="汇报计时器（点击暂停，双击清零）">00:00</span>
+      <button type="button" id="presBtnPublish" class="pres-btn" title="可选：一键发布至 Netlify 生成分享链接">发布链接</button>
+      <button type="button" id="presBtnFullscreen" class="pres-btn" title="切换浏览器全屏 (F)">全屏</button>
+      <button type="button" id="presBtnExit" class="pres-btn danger" title="退出演示返回编辑台 (Esc)">退出</button>
+    </div>
+  </div>
+
+  <div id="qaToast" class="qa-toast"></div>
+
+  <script type="module" src="src/app.js"></script>
+</body>
+</html>

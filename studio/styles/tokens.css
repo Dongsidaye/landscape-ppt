@@ -1,0 +1,272 @@
+/* ==========================================================================
+   公司景观方案 PPT 模板 1:1 Design Tokens (2026 主基准 + 2025 双皮肤)
+   参考画布基准: 1920 x 1080 px (16:9, 对应 527.98 x 296.99 mm)
+   字号换算系数: 1pt (PPT) ≈ 1.283px (@1920x1080)
+   ========================================================================== */
+
+:root {
+  /* 字体栈 */
+  --font-sans: "Microsoft YaHei", "PingFang SC", "Noto Sans SC", "Hiragino Sans GB", sans-serif;
+  --font-serif: "HYRuiYiSongW", "汉仪瑞意宋X 45W", "FZQKBYSJW", "方正清刻本悦宋简体", "Source Han Serif SC", "Noto Serif SC", "Songti SC", serif;
+  --font-en: "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
+
+  /* 画布与安全边距 */
+  --slide-w: 1920px;
+  --slide-h: 1080px;
+  --margin-left: 1.9%;
+  --margin-right: 2.0%;
+  --header-top: 4.5%;
+  --header-sub-top: 8.4%;
+  --content-top: 12.0%;
+  --footer-top: 95.2%;
+  --disclaimer-top: 92.6%;
+
+  /* 语义色（跨皮肤稳定） */
+  --semantic-red: #FF0000;
+  --semantic-fire: #C00000;
+  --semantic-car: #F79646;
+  --semantic-gold-line: #FFC000;
+  --semantic-ped: #92D050;
+  --semantic-trail: #FF0180;
+  --semantic-water: #00B0F0;
+  --semantic-fence-purple: #4B2766;
+  --semantic-yellow: #FFFF00;
+  --plant-shade: #065E2E;
+  --plant-belt: #4F6E2E;
+  --plant-feature: #2A6F86;
+}
+
+/* ==========================================================================
+   PRESET A (默认主基准): 2026 黑金鎏光版 (济钢包5 / 绍兴B地块)
+   ========================================================================== */
+:root,
+:root[data-theme="black-gold"] {
+  --bg-canvas: #000000;
+  --bg-surface: #090909;
+  --bg-mask-rgb: 6, 6, 6;
+  --bg-scrim-50: rgba(0, 0, 0, 0.50);
+  --bg-scrim-57: rgba(0, 0, 0, 0.57);
+  --bg-scrim-75: rgba(9, 9, 9, 0.75);
+  --bg-scrim-80: rgba(0, 0, 0, 0.80);
+
+  --brand-primary: #F9D177;
+  --brand-secondary: #968164;
+  --brand-secondary-50: rgba(150, 129, 100, 0.50);
+  --brand-sand-50: rgba(171, 155, 116, 0.50);
+  --brand-eco: #9BBB59;
+
+  --text-primary: #FFFFFF;
+  --text-secondary: #D9D9D9;
+  --text-body: #BFBFBF;
+  --text-muted: #A6A6A6;
+  --text-subtle: #595959;
+  --border-hairline: rgba(217, 217, 217, 0.50);
+
+  --badge-index-bg: #953735;
+  --badge-index-bg-soft: rgba(192, 80, 77, 0.65);
+  --badge-index-border: #FFFFFF;
+  --header-title-color: #FFFFFF;
+  --header-sub-color: #A6A6A6;
+  --chapter-line-color: #968164;
+  --ending-title-color: #968164;
+  --ending-sub-color: #595959;
+  --cone-start: rgba(255, 0, 0, 0.92);
+  --cone-mid: rgba(255, 0, 0, 0.48);
+  --cone-end: rgba(255, 255, 255, 0.15);
+  --cone-stroke: #FF0000;
+}
+
+/* ==========================================================================
+   PRESET B (2025 变体): 深海青金版 (福建莆田)
+   ========================================================================== */
+:root[data-theme="deep-teal-gold"] {
+  --bg-canvas: #0D1D25;
+  --bg-surface: #0D1D25;
+  --bg-mask-rgb: 13, 29, 37;
+  --bg-scrim-50: rgba(13, 29, 37, 0.55);
+  --bg-scrim-57: rgba(13, 29, 37, 0.65);
+  --bg-scrim-75: rgba(13, 29, 37, 0.80);
+  --bg-scrim-80: rgba(13, 29, 37, 0.84);
+
+  --brand-primary: #C1AA81;
+  --brand-secondary: #BE9D84;
+  --brand-secondary-50: rgba(252, 221, 132, 0.22);
+  --brand-sand-50: rgba(193, 170, 129, 0.42);
+  --brand-eco: #A6A998;
+
+  --text-primary: #FFFFFF;
+  --text-secondary: #D9D9D9;
+  --text-body: #BFBFBF;
+  --text-muted: #A6A998;
+  --text-subtle: #A6A998;
+  --border-hairline: rgba(193, 170, 129, 0.45);
+
+  --badge-index-bg: #C0504D;
+  --badge-index-bg-soft: #C0504D;
+  --badge-index-border: #0D1D25;
+  --header-title-color: #C1AA81;
+  --header-sub-color: #A6A998;
+  --chapter-line-color: #C1AA81;
+  --ending-title-color: #FCDD84;
+  --ending-sub-color: #A6A998;
+  --cone-start: rgba(252, 221, 132, 0.85);
+  --cone-mid: rgba(193, 170, 129, 0.45);
+  --cone-end: rgba(255, 255, 255, 0.12);
+  --cone-stroke: #FCDD84;
+}
+
+/* ==========================================================================
+   PRESET C (2025 变体): 炭黑森绿版 (绍兴迎恩门)
+   ========================================================================== */
+:root[data-theme="obsidian-green"] {
+  --bg-canvas: #0D0D0D;
+  --bg-surface: #0D0D0D;
+  --bg-mask-rgb: 13, 13, 13;
+  --bg-scrim-50: rgba(0, 0, 0, 0.55);
+  --bg-scrim-57: rgba(0, 0, 0, 0.60);
+  --bg-scrim-75: rgba(13, 13, 13, 0.80);
+  --bg-scrim-80: rgba(0, 0, 0, 0.80);
+
+  --brand-primary: #70AD47;
+  --brand-secondary: #548235;
+  --brand-secondary-50: rgba(112, 173, 71, 0.35);
+  --brand-sand-50: rgba(112, 173, 71, 0.45);
+  --brand-eco: #E2F0D9;
+
+  --text-primary: #FFFFFF;
+  --text-secondary: #F2F2F2;
+  --text-body: #BFBFBF;
+  --text-muted: #A6A6A6;
+  --text-subtle: #A6A6A6;
+  --border-hairline: rgba(255, 255, 255, 0.45);
+
+  --badge-index-bg: rgba(255, 0, 0, 0.65);
+  --badge-index-bg-soft: rgba(255, 0, 0, 0.50);
+  --badge-index-border: #C00000;
+  --header-title-color: #70AD47;
+  --header-sub-color: #BFBFBF;
+  --chapter-line-color: #70AD47;
+  --ending-title-color: #FFFFFF;
+  --ending-sub-color: #70AD47;
+  --cone-start: rgba(112, 173, 71, 0.90);
+  --cone-mid: rgba(112, 173, 71, 0.45);
+  --cone-end: rgba(255, 255, 255, 0.12);
+  --cone-stroke: #70AD47;
+}
+
+/* ==========================================================================
+   PRESET D (2026 暖沙轻奢变体): 暖沙雅韵版 (绿城天津桂语映月)
+   ========================================================================== */
+:root[data-theme="sandstone-gold"] {
+  --bg-canvas: #E7E2DB;
+  --bg-surface: #F0E9DD;
+  --bg-mask-rgb: 231, 226, 219;
+  --bg-scrim-50: rgba(231, 226, 219, 0.56);
+  --bg-scrim-57: rgba(231, 226, 219, 0.68);
+  --bg-scrim-75: rgba(240, 233, 221, 0.84);
+  --bg-scrim-80: rgba(231, 226, 219, 0.88);
+
+  --brand-primary: #8C7355;
+  --brand-secondary: #A39480;
+  --brand-secondary-50: rgba(163, 148, 128, 0.32);
+  --brand-sand-50: rgba(140, 115, 85, 0.42);
+  --brand-eco: #6E7B68;
+
+  --text-primary: #1C1915;
+  --text-secondary: #3E3830;
+  --text-body: #534B41;
+  --text-muted: #7C7163;
+  --text-subtle: #9A8F81;
+  --border-hairline: rgba(140, 115, 85, 0.36);
+
+  --badge-index-bg: #8C7355;
+  --badge-index-bg-soft: rgba(140, 115, 85, 0.82);
+  --badge-index-border: #F5F5F3;
+  --header-title-color: #1C1915;
+  --header-sub-color: #8C7355;
+  --chapter-line-color: #968164;
+  --ending-title-color: #8C7355;
+  --ending-sub-color: #7C7163;
+  --cone-start: rgba(192, 0, 0, 0.82);
+  --cone-mid: rgba(192, 0, 0, 0.36);
+  --cone-end: rgba(255, 255, 255, 0.15);
+  --cone-stroke: #C00000;
+}
+
+/* ==========================================================================
+   PRESET E (2025 森系翠金变体): 深翠鎏金版 (远洋贵阳观山天铂C2)
+   ========================================================================== */
+:root[data-theme="emerald-gold"] {
+  --bg-canvas: #0D1D18;
+  --bg-surface: #0C2A20;
+  --bg-mask-rgb: 13, 29, 24;
+  --bg-scrim-50: rgba(13, 29, 24, 0.56);
+  --bg-scrim-57: rgba(13, 29, 24, 0.66);
+  --bg-scrim-75: rgba(12, 42, 32, 0.80);
+  --bg-scrim-80: rgba(13, 29, 24, 0.84);
+
+  --brand-primary: #F9D177;
+  --brand-secondary: #A6A998;
+  --brand-secondary-50: rgba(166, 169, 152, 0.30);
+  --brand-sand-50: rgba(249, 209, 119, 0.40);
+  --brand-eco: #7CC29A;
+
+  --text-primary: #FFFFFF;
+  --text-secondary: #E2EAE6;
+  --text-body: #C5D2CC;
+  --text-muted: #A6A998;
+  --text-subtle: #6E8279;
+  --border-hairline: rgba(249, 209, 119, 0.38);
+
+  --badge-index-bg: #1B5E43;
+  --badge-index-bg-soft: rgba(27, 94, 67, 0.78);
+  --badge-index-border: #F9D177;
+  --header-title-color: #F9D177;
+  --header-sub-color: #A6A998;
+  --chapter-line-color: #F9D177;
+  --ending-title-color: #F9D177;
+  --ending-sub-color: #A6A998;
+  --cone-start: rgba(249, 209, 119, 0.88);
+  --cone-mid: rgba(166, 169, 152, 0.42);
+  --cone-end: rgba(255, 255, 255, 0.12);
+  --cone-stroke: #F9D177;
+}
+
+/* ==========================================================================
+   PRESET F (2025 企划暖墨变体): 玄墨暖金版 (嘉兴南湖企划)
+   ========================================================================== */
+:root[data-theme="obsidian-amber"] {
+  --bg-canvas: #19171A;
+  --bg-surface: #221F24;
+  --bg-mask-rgb: 25, 23, 26;
+  --bg-scrim-50: rgba(25, 23, 26, 0.56);
+  --bg-scrim-57: rgba(25, 23, 26, 0.66);
+  --bg-scrim-75: rgba(25, 23, 26, 0.82);
+  --bg-scrim-80: rgba(25, 23, 26, 0.86);
+
+  --brand-primary: #FFCC66;
+  --brand-secondary: #B89D7A;
+  --brand-secondary-50: rgba(255, 204, 102, 0.24);
+  --brand-sand-50: rgba(255, 204, 102, 0.40);
+  --brand-eco: #9BBB59;
+
+  --text-primary: #FFFFFF;
+  --text-secondary: #EAE4DC;
+  --text-body: #CFC7BC;
+  --text-muted: #9E958A;
+  --text-subtle: #6E665E;
+  --border-hairline: rgba(255, 204, 102, 0.36);
+
+  --badge-index-bg: #8C3B2B;
+  --badge-index-bg-soft: rgba(140, 59, 43, 0.76);
+  --badge-index-border: #FFCC66;
+  --header-title-color: #FFFFFF;
+  --header-sub-color: #FFCC66;
+  --chapter-line-color: #FFCC66;
+  --ending-title-color: #FFCC66;
+  --ending-sub-color: #9E958A;
+  --cone-start: rgba(255, 204, 102, 0.90);
+  --cone-mid: rgba(255, 204, 102, 0.42);
+  --cone-end: rgba(255, 255, 255, 0.12);
+  --cone-stroke: #FFCC66;
+}

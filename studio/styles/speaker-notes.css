@@ -1,0 +1,195 @@
+/* ==========================================================================
+   汇报讲稿编辑区 & 演示提词卡样式 (studio/styles/speaker-notes.css)
+   严格遵守 Apple 同心圆角铁律 (R_inner = max(0, R_outer - padding))
+   ========================================================================== */
+
+.sn-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sn-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sn-stat {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--st-ai-fg, #0066CC);
+  background: var(--st-ai-bg, rgba(10, 132, 255, 0.11));
+  border: 1px solid var(--st-ai-bd, rgba(10, 132, 255, 0.28));
+  padding: 2px 7px;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+
+.sn-textarea {
+  width: 100%;
+  min-height: 82px;
+  max-height: 220px;
+  resize: vertical;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--ui-ctrl-border);
+  background: var(--ui-input-bg);
+  color: var(--ui-text-1);
+  font-size: 12px;
+  line-height: 1.58;
+  font-family: inherit;
+  outline: none;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.sn-textarea:focus {
+  border-color: var(--st-drop-ring, #0071E3);
+  box-shadow: 0 0 0 3px var(--st-drop-bg, rgba(0, 113, 227, 0.12));
+}
+
+.sn-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.sn-btn {
+  height: 28px !important;
+  padding: 0 6px !important;
+  font-size: 11px !important;
+  border-radius: 8px !important;
+  justify-content: center;
+  white-space: nowrap;
+}
+
+/* 全屏演示模式：半透液态玻璃演讲者提词卡 (N 键) */
+.pres-notes-card {
+  position: fixed;
+  top: 20px;
+  right: 20px;
+  width: min(390px, calc(100vw - 40px));
+  max-height: min(46vh, 360px);
+  z-index: 48;
+  border-radius: 20px;
+  padding: 12px 14px;
+  background: rgba(20, 20, 22, 0.78);
+  backdrop-filter: blur(22px) saturate(185%);
+  -webkit-backdrop-filter: blur(22px) saturate(185%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.42);
+  color: #F5F5F7;
+  display: none;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pres-notes-card.open {
+  display: flex;
+}
+
+.pres-notes-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #F9D177;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  padding-bottom: 6px;
+}
+
+.pres-notes-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pres-notes-tools button {
+  height: 22px;
+  min-width: 24px;
+  padding: 0 6px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.pres-notes-body {
+  overflow-y: auto;
+  font-size: 14px;
+  line-height: 1.72;
+  color: rgba(255, 255, 255, 0.92);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.pres-notes-empty {
+  color: rgba(255, 255, 255, 0.52);
+  font-size: 12.5px;
+  font-style: italic;
+}
+
+/* 全屏演示模式：现场画笔转改稿待办轻量弹框 (K 键) */
+.pres-capture-pop {
+  position: fixed;
+  bottom: 78px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(460px, calc(100vw - 32px));
+  z-index: 55;
+  border-radius: 20px;
+  padding: 12px;
+  background: rgba(22, 22, 24, 0.88);
+  backdrop-filter: blur(22px) saturate(185%);
+  -webkit-backdrop-filter: blur(22px) saturate(185%);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.52);
+  color: #fff;
+  display: none;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pres-capture-pop.open {
+  display: flex;
+}
+
+.pres-capture-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #F9D177;
+}
+
+.pres-capture-inp {
+  width: 100%;
+  min-height: 62px;
+  border-radius: 10px;
+  padding: 8px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  font-size: 13px;
+  font-family: inherit;
+  outline: none;
+  resize: vertical;
+}
+
+.pres-capture-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pres-capture-hint {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.6);
+}

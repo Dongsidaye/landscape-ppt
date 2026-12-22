@@ -1,0 +1,9 @@
+{
+  "name": "landscape-ppt-server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "jszip": "^3.10.1"
+  }
+}
