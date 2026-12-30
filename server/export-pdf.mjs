@@ -167,13 +167,14 @@ export function buildPdfRenderHtml(mode = 'print') {
       margin-top: auto; padding-top: 2.5mm; border-top: 0.3mm solid rgba(29,29,31,0.08);
       font-size: 8pt; color: #777; display: flex; justify-content: space-between;
     }
-    /* Hide interactive-only handles during PDF capture */
-    .t11a-split-handle, .t11a-empty-cell, .ann-handle, .el-select-box { display: none !important; }
+    /* Hide interactive-only handles & empty upload prompts during PDF capture */
+    .t09-canvas-bar, .t10-rot-handle, .t11a-gutter, .t11a-empty-box, .t14-table-placeholder, .ann-handle, .el-select-box { display: none !important; }
   </style>
 </head>
 <body class="pdf-export-body" data-pdf-mode="${safeMode}">
   <div id="pdfRoot"></div>
   <script type="module">
+    import { projectSlide } from '/src/deck-model.mjs';
     import { renderSlideElement, syncDistributedIn, applyFontScalesIn } from '/src/renderer.js';
 
     const mode = '${safeMode}';
@@ -184,22 +185,25 @@ export function buildPdfRenderHtml(mode = 'print') {
         const nw = imgEl.naturalWidth || 0;
         const nh = imgEl.naturalHeight || 0;
         if (!nw || !nh) return;
+        const srcLower = String(imgEl.src || '').toLowerCase().split('?')[0];
+        // Never re-encode transparent brand logos or scalebars to opaque JPEG
+        if (srcLower.includes('/library/logos/') || srcLower.startsWith('data:image/gif')) return;
+        const isPng = srcLower.endsWith('.png') || srcLower.startsWith('data:image/png');
         const scale = nw > maxW ? (maxW / nw) : 1;
+        if (scale === 1 && (isPng || srcLower.endsWith('.jpg') || srcLower.endsWith('.jpeg'))) return;
         const w = Math.max(1, Math.round(nw * scale));
         const h = Math.max(1, Math.round(nh * scale));
-        const srcLower = String(imgEl.src || '').toLowerCase().split('?')[0];
-        if (scale === 1 && (srcLower.endsWith('.jpg') || srcLower.endsWith('.jpeg'))) return;
         const c = document.createElement('canvas');
         c.width = w; c.height = h;
         const ctx = c.getContext('2d');
         ctx.drawImage(imgEl, 0, 0, w, h);
-        imgEl.src = c.toDataURL('image/jpeg', quality);
+        imgEl.src = isPng ? c.toDataURL('image/png') : c.toDataURL('image/jpeg', quality);
       } catch (_) {}
     }
 
     (async () => {
       try {
-        const r = await fetch('/api/deck', { cache: 'no-store' });
+        const r = await fetch(new URLSearchParams(location.search).has('snapshot') ? 'api/pdf-snapshot/' + encodeURIComponent(new URLSearchParams(location.search).get('snapshot')) : 'api/deck', { cache: 'no-store' });
         const deck = await r.json();
         document.documentElement.setAttribute('data-theme', deck?.global?.theme || 'black-gold');
         const visible = (deck.slides || []).filter((s) => !s.hidden);
@@ -210,12 +214,13 @@ export function buildPdfRenderHtml(mode = 'print') {
         visible.forEach((slide, idx) => {
           const page = document.createElement('div');
           page.className = mode === 'handout' ? 'pdf-page pdf-handout-page' : 'pdf-page';
-          const slideEl = renderSlideElement(slide, deck, { active: true, idPrefix: 'pdf-' + idx + '-' });
+          const slideEl = renderSlideElement(slide, deck, { active: true, renderMode: 'print', idPrefix: 'pdf-' + idx + '-' });
           slideEl.style.transform = 'scale(' + scale.toFixed(6) + ')';
 
           if (mode === 'handout') {
-            const title = slide.data?.titleZh || slide.data?.titleLine1 || slide.type || '未命名页';
-            const notes = String(slide.speakerNotes || '').trim();
+            const projected = projectSlide(slide, deck);
+            const title = projected.data.titleZh || projected.data.titleLine1 || slide.type || '未命名页';
+            const notes = String(projected.speakerNotes || '').trim();
             const estSec = notes ? Math.max(10, Math.round(notes.replace(/\\s+/g, '').length / 3.8)) : 0;
             const head = document.createElement('div');
             head.className = 'pdf-ho-head';
@@ -260,6 +265,7 @@ export function buildPdfRenderHtml(mode = 'print') {
           setTimeout(res, 6000);
         })));
 
+        if (imgs.some(im=>!im.naturalWidth)) throw new Error('有图片无法加载，请检查素材');
         if (mode === 'compact') {
           for (const im of imgs) await downscaleImgToDataUrl(im, 1500, 0.80);
         }
@@ -279,7 +285,7 @@ export function buildPdfRenderHtml(mode = 'print') {
 </html>`;
 }
 
-export async function exportDeckToPdf({ port, deckDir, deck, mode = 'print' }) {
+export async function exportDeckToPdf({ port, deckDir, deck, mode = 'print', renderBase = '/', snapshot = '' }) {
   const safeMode = ['print', 'compact', 'handout'].includes(mode) ? mode : 'print';
   const chromeBin = detectChromiumBinary();
   if (!chromeBin) {
@@ -288,7 +294,7 @@ export async function exportDeckToPdf({ port, deckDir, deck, mode = 'print' }) {
 
   const dbgPort = findFreeDebugPort();
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lp-pdf-'));
-  const renderUrl = `http://127.0.0.1:${port}/__pdf-render?mode=${encodeURIComponent(safeMode)}`;
+  const renderUrl = `http://127.0.0.1:${port}${renderBase}__pdf-render?mode=${encodeURIComponent(safeMode)}${snapshot ? '&snapshot='+snapshot : ''}`;
 
   const chrome = spawn(chromeBin, [
     '--headless=new',
@@ -310,7 +316,7 @@ export async function exportDeckToPdf({ port, deckDir, deck, mode = 'print' }) {
       try {
         const res = await fetch(`http://127.0.0.1:${dbgPort}/json/list`);
         const list = await res.json();
-        const page = list.find((t) => t.type === 'page' && t.webSocketDebuggerUrl);
+        const page = list.find((t) => t.type === 'page' && t.url === renderUrl && t.webSocketDebuggerUrl);
         if (page) { wsUrl = page.webSocketDebuggerUrl; break; }
       } catch (_) {}
       await sleep(200);
@@ -335,6 +341,7 @@ export async function exportDeckToPdf({ port, deckDir, deck, mode = 'print' }) {
     if (readyState.err) throw new Error(`PDF 页面渲染异常：${readyState.err}`);
 
     const isHandout = safeMode === 'handout';
+    if (readyState.count !== deck.slides.filter(s=>!s.hidden).length) throw new Error('PDF 渲染页数不一致');
     const pdfRes = await cdp.send('Page.printToPDF', {
       landscape: false,
       displayHeaderFooter: false,
@@ -350,7 +357,7 @@ export async function exportDeckToPdf({ port, deckDir, deck, mode = 'print' }) {
     });
 
     const buffer = Buffer.from(pdfRes.data, 'base64');
-    if (buffer.length < 100 || !buffer.subarray(0, 5).equals(Buffer.from('%PDF-'))) {
+    if (!buffer.subarray(-1024).includes('%%EOF') || buffer.length < 100 || !buffer.subarray(0, 5).equals(Buffer.from('%PDF-'))) {
       throw new Error('生成的 PDF 文件头校验失败');
     }
 

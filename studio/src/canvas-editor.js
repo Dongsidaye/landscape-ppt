@@ -12,18 +12,8 @@
 import { attachLensToElement } from './optical-lens.js';
 import { DEFAULT_IMAGE_ADJUST } from './presets.js';
 
-export const FONT_OPTIONS = [
-  { val: 'Source Han Sans CN', label: '思源黑体', css: '"Source Han Sans CN","PingFang SC","Microsoft YaHei",sans-serif' },
-  { val: '汉仪瑞意宋X 45W', label: '瑞意宋体', css: '"汉仪瑞意宋X 45W","Songti SC","STSong",serif' },
-  { val: 'PingFang SC', label: '苹方黑体', css: '"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif' },
-  { val: 'Microsoft YaHei', label: '微软雅黑', css: '"Microsoft YaHei","PingFang SC",sans-serif' },
-  { val: 'STSong', label: '经典宋体', css: '"Songti SC","STSong","SimSun",serif' },
-  { val: 'STKaiti', label: '雅致楷体', css: '"Kaiti SC","STKaiti","KaiTi",serif' },
-  { val: 'Georgia', label: 'Georgia 衬线', css: 'Georgia,"Times New Roman",serif' },
-  { val: 'Helvetica Neue', label: 'Helvetica 无衬线', css: '"Helvetica Neue",Arial,sans-serif' },
-];
-
-const PT_TO_PX = 1.283;
+import { FONT_OPTIONS, PT_TO_PX, IMG_WRAP_SELECTOR, fontCssFor, applyElementOverridesIn, applyTextStyleToNode } from './element-style.js';
+export { FONT_OPTIONS, fontCssFor, applyElementOverridesIn, applyTextStyleToNode };
 const PRESET_SWATCHES = [
   '#F9D177', '#FFFFFF', '#000000', '#8C7355', '#E7E2DB', '#C8A86B',
   '#FFCC66', '#4CD690', '#50B3AC', '#FF453A', '#0A84FF', '#8E8E93',
@@ -36,94 +26,6 @@ const ALIGN_SVGS = {
   dist: '<svg class="ef-align-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2.5 3.5h11M2.5 6.8h11M2.5 10.1h11M2.5 13.2h11"/></svg>',
 };
 
-const IMG_WRAP_SELECTOR = '.crop-box, .t06-img-wrap, .t07a-bg-wrap, .t07b-img-wrap, .t08-cell, .t11a-tile, .t11b-photo, .t14-map-wrap, .t14-table-wrap, .t15-img-wrap, .t16-plan-wrap, .t16-det-img, .t-imp-pic';
-
-export function fontCssFor(name) {
-  const found = FONT_OPTIONS.find((f) => f.val === name);
-  return found ? found.css : (name || '');
-}
-
-export function applyElementOverridesIn(root, slide) {
-  if (!root || !slide?.data) return;
-  const layouts = slide.data._elLayout || {};
-  const styles = slide.data._elStyle || {};
-
-  root.querySelectorAll('[data-bind]').forEach((node) => {
-    const bindKey = node.dataset.bind;
-    const key = `text:${bindKey}`;
-    const lay = layouts[key];
-    const st = styles[key];
-    if (lay) {
-      if (lay.hidden) node.style.visibility = 'hidden';
-      const dx = Number(lay.dx || 0);
-      const dy = Number(lay.dy || 0);
-      const rot = Number(lay.rot || 0);
-      if (dx || dy || rot) {
-        node.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)${rot ? ` rotate(${rot}deg)` : ''}`;
-      }
-      if (lay.w > 20) node.style.width = `${Math.round(lay.w)}px`;
-      if (lay.h > 14) node.style.minHeight = `${Math.round(lay.h)}px`;
-      if (lay.z != null) node.style.zIndex = String(lay.z);
-    }
-    if (st) applyTextStyleToNode(node, st);
-  });
-
-  root.querySelectorAll('img[data-img-path]').forEach((img) => {
-    const imgPath = img.dataset.imgPath;
-    if (imgPath === 'bg') return;
-    const key = `img:${imgPath}`;
-    const targetBox = img.closest(IMG_WRAP_SELECTOR) || img;
-    const lay = layouts[key];
-    const st = styles[key];
-    if (lay) {
-      if (lay.hidden) targetBox.style.visibility = 'hidden';
-      const dx = Number(lay.dx || 0);
-      const dy = Number(lay.dy || 0);
-      const rot = Number(lay.rot || 0);
-      if (dx || dy || rot) {
-        targetBox.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)${rot ? ` rotate(${rot}deg)` : ''}`;
-      }
-      if (lay.w > 24) { targetBox.style.width = `${Math.round(lay.w)}px`; targetBox.style.flex = 'none'; }
-      if (lay.h > 24) { targetBox.style.height = `${Math.round(lay.h)}px`; targetBox.style.flex = 'none'; }
-      if (lay.z != null) targetBox.style.zIndex = String(lay.z);
-    }
-    if (st) {
-      if (st.radius != null && st.radius > 0) targetBox.style.borderRadius = `${st.radius}px`;
-      if (st.border) targetBox.style.border = `2px solid ${st.borderColor || 'rgba(249, 209, 119, 0.78)'}`;
-      if (st.fit) img.style.objectFit = st.fit;
-    }
-  });
-}
-
-export function applyTextStyleToNode(node, st) {
-  if (!node || !st) return;
-  if (st.font) node.style.fontFamily = fontCssFor(st.font);
-  if (st.sizePt != null) node.style.fontSize = `${(Number(st.sizePt) * PT_TO_PX).toFixed(1)}px`;
-  if (st.bold !== undefined) node.style.fontWeight = st.bold ? '700' : '400';
-  if (st.italic !== undefined) node.style.fontStyle = st.italic ? 'italic' : 'normal';
-  if (st.color) node.style.color = st.color;
-  if (st.bgColor) {
-    node.style.backgroundColor = st.bgColor;
-    if (!node.style.padding) node.style.padding = '4px 10px';
-  }
-  if (st.opacity != null && st.opacity < 100) node.style.opacity = (st.opacity / 100).toFixed(2);
-  if (st.align) {
-    if (st.align === 'dist') {
-      node.classList.add('dist-chars');
-      node.style.textAlign = 'left';
-    } else {
-      node.classList.remove('dist-chars');
-      node.style.letterSpacing = st.letterSpc != null ? `${st.letterSpc}px` : '0px';
-      node.style.marginRight = '0px';
-      node.style.textAlign = st.align === 'ctr' ? 'center' : (st.align === 'r' ? 'right' : 'left');
-    }
-  }
-  if (st.letterSpc != null && !node.classList.contains('dist-chars')) {
-    node.style.letterSpacing = `${st.letterSpc}px`;
-  }
-  if (st.lineHeight != null) node.style.lineHeight = String(st.lineHeight);
-  if (st.uppercase !== undefined) node.style.textTransform = st.uppercase ? 'uppercase' : 'none';
-}
 
 export function createCanvasEditorController(hooks) {
   let selectedList = []; // Array of { kind:'text'|'image', source:'template'|'free', key, bindKey?, imgPath?, focalPath?, freeId?, targetEl }
@@ -132,8 +34,143 @@ export function createCanvasEditorController(hooks) {
   let isEditingText = false;
   let isEditingImageCrop = false;
   let suppressNextStageClick = false;
+  let formatBrush = null; // { kind, style, focal? }
+  let brushMode = false;
+  let lastDupTrack = null; // { freeId, baseX, baseY, stepX, stepY }
 
   const getPrimary = () => (selectedList.length === 1 ? selectedList[0] : null);
+
+  function isSelLocked(sel) {
+    const refs = getDataRefsFor(sel);
+    if (!refs) return false;
+    return sel.source === 'free' ? Boolean(refs.item?.locked) : Boolean(refs.getLayout?.().locked);
+  }
+
+  function getSelGroupId(sel) {
+    const refs = getDataRefsFor(sel);
+    if (!refs) return '';
+    return sel.source === 'free' ? (refs.item?.groupId || '') : (refs.getLayout?.().groupId || '');
+  }
+
+  function setSelGroupId(sel, gid) {
+    const refs = getDataRefsFor(sel);
+    if (!refs) return;
+    if (sel.source === 'free') {
+      if (gid) refs.item.groupId = gid;
+      else delete refs.item.groupId;
+    } else {
+      refs.setLayout({ groupId: gid || '' });
+    }
+  }
+
+  function findGroupMembers(slideEl, gid) {
+    if (!gid) return [];
+    const out = [];
+    slideEl.querySelectorAll('.free-item').forEach((node) => {
+      const fid = node.dataset.freeId;
+      const kind = node.dataset.freeKind === 'shape' ? 'shape' : (node.dataset.freeKind === 'image' ? 'image' : 'text');
+      const cand = { kind, source: 'free', key: `free:${fid}`, freeId: fid, targetEl: node };
+      if (getSelGroupId(cand) === gid) out.push(cand);
+    });
+    slideEl.querySelectorAll('[data-bind]').forEach((node) => {
+      const bindKey = node.dataset.bind;
+      const cand = { kind: 'text', source: 'template', key: `text:${bindKey}`, bindKey, targetEl: node };
+      if (getSelGroupId(cand) === gid) out.push(cand);
+    });
+    slideEl.querySelectorAll('img[data-img-path]').forEach((img) => {
+      const imgPath = img.dataset.imgPath;
+      if (imgPath === 'bg') return;
+      const targetBox = img.closest(IMG_WRAP_SELECTOR) || img;
+      const cand = { kind: 'image', source: 'template', key: `img:${imgPath}`, imgPath, focalPath: img.dataset.focalPath || null, targetEl: targetBox };
+      if (getSelGroupId(cand) === gid) out.push(cand);
+    });
+    return out;
+  }
+
+  function captureFormatBrush(sel) {
+    const refs = getDataRefsFor(sel);
+    if (!refs) return false;
+    const style = JSON.parse(JSON.stringify(sel.source === 'free' ? (refs.style || {}) : (refs.getStyle() || {})));
+    let focal = null;
+    if (sel.kind === 'image') {
+      const f = sel.source === 'free' ? refs.item?.focal : hooks.getByPath?.(refs.slide.data, sel.focalPath);
+      if (f) focal = { brightness: f.brightness, contrast: f.contrast, saturate: f.saturate, opacity: f.opacity };
+    }
+    formatBrush = { kind: sel.kind, style, focal };
+    brushMode = true;
+    document.body.classList.add('is-format-brush');
+    hooks.showToast?.('已吸取样式：请点击目标元素套用格式（Esc 取消）', 2400);
+    return true;
+  }
+
+  function applyFormatBrushTo(slideEl, sel) {
+    if (!formatBrush) return false;
+    if (formatBrush.kind !== sel.kind) {
+      hooks.showToast?.(`格式刷类型不匹配（已吸取 ${formatBrush.kind}，目标为 ${sel.kind}）`, 2200);
+      return false;
+    }
+    const refs = getDataRefsFor(sel);
+    if (!refs) return false;
+    hooks.pushUndo?.();
+    if (sel.source === 'free') {
+      refs.item.style = { ...(refs.item.style || {}), ...JSON.parse(JSON.stringify(formatBrush.style)) };
+      if (formatBrush.focal && sel.kind === 'image') {
+        refs.item.focal = { ...DEFAULT_IMAGE_ADJUST, ...(refs.item.focal || {}), ...formatBrush.focal };
+      }
+    } else {
+      refs.setStyle(JSON.parse(JSON.stringify(formatBrush.style)));
+      if (formatBrush.focal && sel.kind === 'image' && sel.focalPath) {
+        const cur = hooks.getByPath?.(refs.slide.data, sel.focalPath) || DEFAULT_IMAGE_ADJUST;
+        hooks.setByPath?.(refs.slide.data, sel.focalPath, { ...DEFAULT_IMAGE_ADJUST, ...cur, ...formatBrush.focal });
+      }
+    }
+    brushMode = false;
+    document.body.classList.remove('is-format-brush');
+    hooks.onMutateComplete?.(true);
+    hooks.showToast?.('格式刷已套用（Ctrl+Z 可撤销）', 1800);
+    return true;
+  }
+
+  function groupCurrentSelection(slideEl) {
+    if (selectedList.length < 2) return;
+    hooks.pushUndo?.();
+    const gid = `grp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+    selectedList.forEach((s) => setSelGroupId(s, gid));
+    hooks.onMutateComplete?.(true);
+    hooks.showToast?.(`已将 ${selectedList.length} 个对象编组（⇧⌘G 可取消组合）`, 2000);
+  }
+
+  function ungroupCurrentSelection(slideEl) {
+    const gids = new Set(selectedList.map(getSelGroupId).filter(Boolean));
+    if (!gids.size) return;
+    hooks.pushUndo?.();
+    selectedList.forEach((s) => setSelGroupId(s, ''));
+    hooks.onMutateComplete?.(true);
+    hooks.showToast?.('已取消组合', 1800);
+  }
+
+  function powerDuplicateSelected() {
+    if (selectedList.length !== 1 || selectedList[0].source !== 'free') return;
+    const refs = getDataRefsFor(selectedList[0]);
+    if (!refs?.item) return;
+    let dxPct = 2.2;
+    let dyPct = 2.2;
+    if (lastDupTrack && lastDupTrack.freeId === refs.item.id) {
+      const movedX = Number(((refs.item.x || 0) - lastDupTrack.baseX).toFixed(2));
+      const movedY = Number(((refs.item.y || 0) - lastDupTrack.baseY).toFixed(2));
+      if (Math.hypot(movedX, movedY) > 0.1) {
+        dxPct = movedX;
+        dyPct = movedY;
+      } else {
+        dxPct = lastDupTrack.stepX;
+        dyPct = lastDupTrack.stepY;
+      }
+    }
+    const created = hooks.onDuplicateFree?.(refs.item, { dxPct, dyPct });
+    if (created?.id) {
+      lastDupTrack = { freeId: created.id, baseX: created.x, baseY: created.y, stepX: dxPct, stepY: dyPct };
+    }
+  }
 
   function ensureFloatBar() {
     if (floatBar) return floatBar;
@@ -270,6 +307,7 @@ export function createCanvasEditorController(hooks) {
 
   function moveSelectionBy(slideEl, deltaX, deltaY) {
     selectedList.forEach((sel) => {
+      if (isSelLocked(sel)) return;
       const refs = getDataRefsFor(sel);
       if (!refs || !sel.targetEl?.isConnected) return;
       if (sel.source === 'free') {
@@ -875,10 +913,15 @@ export function createCanvasEditorController(hooks) {
           <button type="button" class="ef-btn" data-ma="dist-h" title="水平等距分布">水平均分</button>
           <button type="button" class="ef-btn" data-ma="dist-v" title="垂直等距分布">垂直均分</button>` : ''}
         <span class="ef-sep"></span>
+        ${selectedList.some((s) => getSelGroupId(s))
+          ? `<button type="button" class="ef-btn" id="efUngroup" title="取消组合 (⇧⌘G)">拆组</button>`
+          : `<button type="button" class="ef-btn" id="efGroup" title="组合选中对象 (⌘G)">组合</button>`}
         ${hasTpl ? `<button type="button" class="ef-btn" id="efMultiReset" title="复位全部选中母版元素">全部复位</button>` : ''}
         ${hasFree ? `<button type="button" class="ef-btn danger" id="efMultiDel" title="删除选中的自由元素">删除自由项</button>` : ''}`;
 
       row.querySelectorAll('[data-ma]').forEach((b) => b.addEventListener('click', () => alignMultiSelection(slideEl, b.dataset.ma)));
+      row.querySelector('#efGroup')?.addEventListener('click', () => groupCurrentSelection(slideEl));
+      row.querySelector('#efUngroup')?.addEventListener('click', () => ungroupCurrentSelection(slideEl));
       row.querySelector('#efMultiReset')?.addEventListener('click', () => {
         hooks.pushUndo?.();
         selectedList.forEach((sel) => {
@@ -1005,6 +1048,55 @@ export function createCanvasEditorController(hooks) {
       row.querySelector('#efLsp').addEventListener('input', (e) => applyPatch({ letterSpc: Number(e.target.value) }, false));
       row.querySelector('#efLh').addEventListener('input', (e) => applyPatch({ lineHeight: Number(e.target.value) }, false));
       row.querySelector('#efUpper').addEventListener('click', () => applyPatch({ uppercase: !st.uppercase }));
+    } else if (prim.kind === 'shape') {
+      const st = refs.style || {};
+      const isLine = ['line', 'arrow', 'biArrow'].includes(refs.item.shapeType);
+      const curFill = st.fill || '#A855F7';
+      const curAlpha = st.fillAlpha ?? 22;
+      const curStroke = st.stroke || '#F9D177';
+      const curSw = st.strokeWidth ?? 3;
+      const curDash = st.dash || 'solid';
+      const curRot = refs.item.rot || 0;
+      row.innerHTML = `
+        ${!isLine ? `<label class="ef-btn" style="gap:4px;">填充<input type="color" id="efShFill" value="${curFill}" style="width:18px;height:18px;border:0;background:none;cursor:pointer;" /></label>
+        <input type="range" id="efShAlpha" min="0" max="100" step="2" value="${curAlpha}" title="填充不透明度 (${curAlpha}%)" style="width:54px;" />` : ''}
+        <label class="ef-btn" style="gap:4px;">描边<input type="color" id="efShStroke" value="${curStroke}" style="width:18px;height:18px;border:0;background:none;cursor:pointer;" /></label>
+        <input type="number" class="ef-num" id="efShSw" min="0" max="16" value="${curSw}" title="描边粗细" style="width:42px;" />
+        <button type="button" class="ef-btn ${curDash !== 'solid' ? 'active' : ''}" id="efShDash" title="切换实线/虚线">${curDash === 'dash' ? '虚线' : (curDash === 'dot' ? '点线' : '实线')}</button>
+        <input type="number" class="ef-num" id="efShRot" min="-180" max="180" value="${Math.round(curRot)}" title="旋转角度" style="width:48px;" />
+        ${!isLine ? `<button type="button" class="ef-btn" id="efShLabel" title="编辑形状内居中标签">标签</button>` : ''}
+        <span class="ef-sep"></span>
+        <button type="button" class="ef-btn" id="efBrush" title="格式刷 (⌥⌘C)">格式刷</button>
+        <button type="button" class="ef-btn" id="efZUp" title="上移一层 (⌘])">↑</button>
+        <button type="button" class="ef-btn" id="efZDown" title="下移一层 (⌘[)">↓</button>
+        <button type="button" class="ef-btn" id="efDup" title="等距再制 (⌘D)">复制</button>
+        <button type="button" class="ef-btn danger" id="efDel" title="删除">删</button>`;
+
+      const patchSh = (p, full = true) => {
+        refs.item.style = { ...(refs.item.style || {}), ...p };
+        hooks.onMutateComplete?.(full);
+      };
+      row.querySelector('#efShFill')?.addEventListener('input', (e) => patchSh({ fill: e.target.value }, true));
+      row.querySelector('#efShAlpha')?.addEventListener('input', (e) => patchSh({ fillAlpha: Number(e.target.value) }, true));
+      row.querySelector('#efShStroke')?.addEventListener('input', (e) => patchSh({ stroke: e.target.value }, true));
+      row.querySelector('#efShSw')?.addEventListener('change', (e) => { hooks.pushUndo?.(); patchSh({ strokeWidth: Math.max(0, Math.min(16, Number(e.target.value) || 0)) }, true); });
+      row.querySelector('#efShDash')?.addEventListener('click', () => {
+        hooks.pushUndo?.();
+        const next = curDash === 'solid' ? 'dash' : (curDash === 'dash' ? 'dot' : 'solid');
+        patchSh({ dash: next }, true);
+      });
+      row.querySelector('#efShRot')?.addEventListener('change', (e) => {
+        hooks.pushUndo?.();
+        refs.item.rot = Number(e.target.value) || 0;
+        hooks.onMutateComplete?.(true);
+      });
+      row.querySelector('#efShLabel')?.addEventListener('click', () => {
+        const val = prompt('输入形状居中文字（留空清除）', refs.item.label || '');
+        if (val === null) return;
+        hooks.pushUndo?.();
+        refs.item.label = val.trim();
+        hooks.onMutateComplete?.(true);
+      });
     } else {
       const st = prim.source === 'free' ? refs.style : refs.getStyle();
       const focal = prim.source === 'free'
@@ -1123,6 +1215,18 @@ export function createCanvasEditorController(hooks) {
       });
     }
 
+    if (!row.querySelector('#efBrush')) {
+      const zBtn = row.querySelector('#efZUp');
+      const brushBtn = document.createElement('button');
+      brushBtn.type = 'button';
+      brushBtn.className = `ef-btn${brushMode ? ' active' : ''}`;
+      brushBtn.id = 'efBrush';
+      brushBtn.title = '格式刷 (⌥⌘C 吸取 · 点击目标套用)';
+      brushBtn.textContent = '格式刷';
+      if (zBtn) zBtn.parentNode.insertBefore(brushBtn, zBtn);
+      else row.appendChild(brushBtn);
+    }
+    row.querySelector('#efBrush')?.addEventListener('click', () => captureFormatBrush(prim));
     row.querySelector('#efZUp')?.addEventListener('click', () => {
       hooks.pushUndo?.();
       if (prim.source === 'free') refs.item.z = (refs.item.z || 80) + 5;
@@ -1135,7 +1239,7 @@ export function createCanvasEditorController(hooks) {
       else refs.setLayout({ z: Math.max(2, (refs.getLayout().z || 25) - 5) });
       hooks.onMutateComplete?.(true);
     });
-    row.querySelector('#efDup')?.addEventListener('click', () => { if (prim.source === 'free') hooks.onDuplicateFree?.(refs.item); });
+    row.querySelector('#efDup')?.addEventListener('click', () => powerDuplicateSelected());
     row.querySelector('#efDel')?.addEventListener('click', () => { if (prim.source === 'free') { hooks.onDeleteFree?.(refs.item.id); clearSelection(); } });
     row.querySelector('#efReset')?.addEventListener('click', () => {
       if (prim.source !== 'template') return;
@@ -1165,7 +1269,16 @@ export function createCanvasEditorController(hooks) {
   }
 
   function toggleOrSelect(slideEl, sel, additive = false) {
+    if (brushMode && formatBrush) {
+      applyFormatBrushTo(slideEl, sel);
+      return;
+    }
     if (!additive) {
+      const gid = getSelGroupId(sel);
+      if (gid) {
+        const members = findGroupMembers(slideEl, gid);
+        if (members.length > 1) { applySelection(slideEl, members); return; }
+      }
       applySelection(slideEl, [sel]);
       return;
     }
@@ -1284,7 +1397,7 @@ export function createCanvasEditorController(hooks) {
 
     slideEl.querySelectorAll('.free-item').forEach((node) => {
       const fid = node.dataset.freeId;
-      const kind = node.dataset.freeKind === 'image' ? 'image' : 'text';
+      const kind = node.dataset.freeKind === 'shape' ? 'shape' : (node.dataset.freeKind === 'image' ? 'image' : 'text');
       const sel = { kind, source: 'free', key: `free:${fid}`, freeId: fid, targetEl: node };
       node.addEventListener('click', (e) => {
         if (hooks.isBlocked?.() || isEditingText || node.isContentEditable) return;
@@ -1353,6 +1466,7 @@ export function createCanvasEditorController(hooks) {
   }
 
   document.addEventListener('keydown', (e) => {
+    if (e.defaultPrevented || e.isComposing || document.querySelector('.modal-backdrop.open, #aiImgPopover:not([hidden])')) return;
     if (!selectedList.length || isEditingText) return;
     if (document.activeElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
     const step = e.shiftKey ? 10 : 1;
@@ -1374,10 +1488,35 @@ export function createCanvasEditorController(hooks) {
       }
     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd' && selectedList.length === 1 && selectedList[0].source === 'free') {
       e.preventDefault();
-      const refs = getDataRefsFor(selectedList[0]);
-      if (refs?.item) hooks.onDuplicateFree?.(refs.item);
+      powerDuplicateSelected();
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'g') {
+      e.preventDefault();
+      if (e.shiftKey) ungroupCurrentSelection(slideEl);
+      else groupCurrentSelection(slideEl);
+    } else if ((e.ctrlKey || e.metaKey) && e.altKey && e.key.toLowerCase() === 'c' && selectedList.length === 1) {
+      e.preventDefault();
+      captureFormatBrush(selectedList[0]);
+    } else if ((e.ctrlKey || e.metaKey) && e.altKey && e.key.toLowerCase() === 'v' && selectedList.length === 1 && formatBrush) {
+      e.preventDefault();
+      applyFormatBrushTo(slideEl, selectedList[0]);
+    } else if ((e.ctrlKey || e.metaKey) && (e.key === ']' || e.key === '[')) {
+      e.preventDefault();
+      const up = e.key === ']';
+      hooks.pushUndo?.();
+      selectedList.forEach((sel) => {
+        const refs = getDataRefsFor(sel);
+        if (!refs) return;
+        const delta = e.altKey ? (up ? 40 : -40) : (up ? 5 : -5);
+        if (sel.source === 'free') refs.item.z = Math.max(2, (refs.item.z || 80) + delta);
+        else refs.setLayout({ z: Math.max(2, (refs.getLayout().z || 25) + delta) });
+      });
+      hooks.onMutateComplete?.(true);
     } else if (e.key === 'Escape') {
-      if (isEditingImageCrop) {
+      if (brushMode) {
+        brushMode = false;
+        document.body.classList.remove('is-format-brush');
+        renderFloatBar(slideEl);
+      } else if (isEditingImageCrop) {
         isEditingImageCrop = false;
         renderOverlayBox(slideEl);
       } else {
@@ -1397,9 +1536,30 @@ export function createCanvasEditorController(hooks) {
     selectFreeItem(slideEl, freeId) {
       const node = slideEl.querySelector(`.free-item[data-free-id="${CSS.escape(freeId)}"]`);
       if (!node) return;
-      const kind = node.dataset.freeKind === 'image' ? 'image' : 'text';
+      const kind = node.dataset.freeKind === 'shape' ? 'shape' : (node.dataset.freeKind === 'image' ? 'image' : 'text');
       applySelection(slideEl, [{ kind, source: 'free', key: `free:${freeId}`, freeId, targetEl: node }]);
     },
+    selectByKey(slideEl, key) {
+      if (!slideEl || !key) return;
+      if (key.startsWith('free:')) {
+        const fid = key.slice(5);
+        const node = slideEl.querySelector(`.free-item[data-free-id="${CSS.escape(fid)}"]`);
+        if (node) {
+          const kind = node.dataset.freeKind === 'shape' ? 'shape' : (node.dataset.freeKind === 'image' ? 'image' : 'text');
+          applySelection(slideEl, [{ kind, source: 'free', key, freeId: fid, targetEl: node }]);
+        }
+      } else if (key.startsWith('text:')) {
+        const bindKey = key.slice(5);
+        const node = slideEl.querySelector(`[data-bind="${CSS.escape(bindKey)}"]`);
+        if (node) applySelection(slideEl, [{ kind: 'text', source: 'template', key, bindKey, targetEl: node }]);
+      } else if (key.startsWith('img:')) {
+        const imgPath = key.slice(4);
+        const im = slideEl.querySelector(`img[data-img-path="${CSS.escape(imgPath)}"]`);
+        const targetEl = im ? (im.closest(IMG_WRAP_SELECTOR) || im) : null;
+        if (targetEl) applySelection(slideEl, [{ kind: 'image', source: 'template', key, imgPath, focalPath: im.dataset.focalPath || null, targetEl }]);
+      }
+    },
+    captureFormatBrush: () => { if (selectedList.length === 1) return captureFormatBrush(selectedList[0]); return false; },
     getSelection: () => selectedList,
     reposition: () => { if (selectedList.length) positionFloatBarForSelection(); },
   };

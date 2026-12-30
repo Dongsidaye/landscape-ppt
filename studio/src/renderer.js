@@ -1,49 +1,176 @@
 /* ==========================================================================
-   1:1 纯数据驱动幻灯片渲染引擎 (支持 13 类母版 T01~T13 + 字符级均匀分布)
+   1:1 纯数据驱动幻灯片渲染引擎 (支持 T01~T16 及导入页 + 字符级均匀分布)
    - SVG idPrefix 隔离：彻底解决缩略图 <marker> 箭头与 T10 <linearGradient> 视角锥丢失
    - T09 闭环矢量渲染：图例项 ↔ 矢量对象样式实时联动 + 选中顶点手柄/中点插点/橡皮筋预览
    ========================================================================== */
 
-import { applyElementOverridesIn, applyTextStyleToNode } from './canvas-editor.js';
+import { applyElementOverridesIn, applyTextStyleToNode, PT_TO_PX as pxPerPt } from './element-style.js';
 
-const measureCanvas = document.createElement('canvas');
-const measureCtx = measureCanvas.getContext('2d');
+const measureCtx = globalThis.document?.createElement('canvas').getContext('2d');
 
 export function escHtml(s) {
   return String(s ?? '')
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-export function resolveDeckVariablesInText(text, deck) {
-  if (typeof text !== 'string' || !text.includes('{{')) return text;
-  const map = new Map();
-  if (deck?.meta?.title) map.set('项目名', String(deck.meta.title).trim());
-  if (deck?.meta?.stage) map.set('汇报阶段', String(deck.meta.stage).trim());
-  for (const v of (deck?.variables || [])) {
-    const k = String(v?.key || '').trim();
-    if (!k) continue;
-    const val = String(v?.value ?? '').trim();
-    const unit = String(v?.unit || '').trim();
-    map.set(k, unit && val && !val.endsWith(unit) ? `${val}${unit}` : val);
-  }
-  return text.replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (full, rawKey) => {
-    const key = String(rawKey || '').trim();
-    return (map.has(key) && map.get(key) !== '') ? map.get(key) : full;
-  });
+import { editorialMode, siteLayout, siteImage } from './editorial.mjs';
+import { pictureSpread, additionalFooter } from './photo-layout.mjs';
+import { projectSlide } from './deck-model.mjs';
+export { resolveDeckTextVariables as resolveDeckVariablesInText } from './deck-model.mjs';
+
+// These measurements also drive native export. Keep the geometry independent of
+// the browser, including when the workbench is rendering a scaled thumbnail.
+const widthPt = 1920 / pxPerPt / 100;
+const heightPt = 1080 / pxPerPt / 100;
+
+function emWidth(c) {
+  if (c.codePointAt(0) >= 0x2e80) return 1;
+  if (/[iljtI.,:;'!| ]/.test(c)) return 0.32;
+  if (/[mwMW@%&]/.test(c)) return 0.92;
+  if (/[A-Z]/.test(c)) return 0.71;
+  if (/[fr()/-]/.test(c)) return 0.4;
+  return 0.58;
 }
 
-function resolveSlideDataVars(obj, deck) {
-  if (typeof obj === 'string') return resolveDeckVariablesInText(obj, deck);
-  if (Array.isArray(obj)) return obj.map((v) => resolveSlideDataVars(v, deck));
-  if (obj && typeof obj === 'object') {
-    const out = {};
-    for (const [k, v] of Object.entries(obj)) out[k] = resolveSlideDataVars(v, deck);
-    return out;
+function textWidth(text, pt, bold = false) {
+  return Array.from(String(text ?? '')).reduce((w, c) =>
+    w + emWidth(c) * pt * (bold ? 1.045 : 1), 0);
+}
+
+export function englishFooter(value) {
+  const text = String(value || '').trim().replace(/\s+/g, ' ').toUpperCase();
+  // Measure the upper-case line first, then allocate the remaining space to
+  // tracking. A long project name loses tracking before losing type size.
+  const sizePt = Math.min(9.5, 910 / Math.max(1, textWidth(text, 1)));
+  const letterSpc = Math.max(0, Math.min(6.4, (890 - textWidth(text, sizePt) * pxPerPt) /
+    Math.max(1, Array.from(text).length)));
+  return { text, sizePt, letterSpc };
+}
+
+function rowsFor(text, width, pt, bold) {
+  // Preserve hard breaks, reserve a word boundary for Latin text, and allow
+  // CJK text to break between characters. Leave room for font substitution.
+  const limit = width * widthPt * 0.94;
+  let lines = 0;
+  for (const line of String(text || '').split(/\r?\n/)) {
+    lines++;
+    let used = 0;
+    for (const word of line.match(/[\x21-\x7e]+|./gu) || []) {
+      const w = textWidth(word, pt, bold);
+      if (used && used + w > limit) {
+        lines++;
+        used = 0;
+      }
+      used += w;
+      if (used > limit) {
+        const extra = Math.ceil(used / limit) - 1;
+        lines += extra;
+        used -= extra * limit;
+      }
+    }
   }
-  return obj;
+  return lines;
+}
+
+export function englishSiteLayout(d) {
+  if (d.rightMode === 'table-image' || d.rightMode === 'atlas') return null;
+  const points = Array.isArray(d.points) ? d.points : [];
+  const index = points.length && points.every(p => Array.isArray(p?.items));
+  if (points.some(p => !p || (!index && Array.isArray(p.items)))) return null;
+  const metrics = Array.isArray(d.kpis) ? d.kpis.slice(0, 4) : [];
+  const boxes = siteLayout({ ...d, points, kpis:metrics });
+  const find = key => boxes.find(b => b.bindKey === key);
+  const caption = find('mapCaption');
+  caption.sizePt = Math.min(11.5, 11.5 * 2 / rowsFor(caption.text, caption.w, 11.5));
+  if (rowsFor(caption.text, caption.w, caption.sizePt) > 1) {
+    caption.y = 87.85;
+    caption.h = 4.65;
+  }
+  const title = find('sectionTitle');
+  const [first, ...rest] = String(title.text || '').split(/\r?\n/);
+  title.sizePt = Math.min(21, (title.w * widthPt - 18) / Math.max(1, textWidth(first, 1, true)));
+  const secondary = rest.join(' ').trim();
+  if (secondary) {
+    const sizePt = Math.min(11.5, (title.w * widthPt - secondary.length) / Math.max(1, textWidth(secondary, 1)));
+    title.paras = [{ text:first }, { text:secondary, sizePt:Math.max(1, sizePt), bold:false, letterSpc:1 }];
+    title.h += 2.7;
+  }
+  const rule = boxes.find(b => b.rule && b.x > 60);
+  rule.y = title.y + title.h + 1.2;
+  if (index) {
+    // The programme key has its own group spacing. Fit it below both title lines.
+    const factor = (92 - rule.y) / (92 - 22.1);
+    for (const b of boxes) if (b !== rule && b.x > 60 && b.y > 22.1) {
+      b.y = rule.y + (b.y - 22.1) * factor;
+      b.h *= factor;
+    }
+    return boxes;
+  }
+
+  const dividers = boxes.filter(b => b.rule && b.h > b.w);
+  const firstRow = rule.y + 1.7;
+  const rowPitch = secondary ? 8.55 : 9.4;
+  for (let i = 0; i < metrics.length; i++) {
+    const val = find('kpis.' + i + '.val'), lbl = find('kpis.' + i + '.lbl');
+    const y = firstRow + Math.floor(i / 2) * rowPitch;
+    dividers[i].y = y + 0.65;
+    val.y = y;
+    val.sizePt = Math.min(21, 216 / Math.max(1, textWidth(val.text, 1, true)));
+    lbl.y = y + 4.6;
+    lbl.sizePt = Math.min(11, 224 / Math.max(1, textWidth(lbl.text, 1)));
+  }
+  const notesY = firstRow + Math.ceil(metrics.length / 2) * rowPitch + 0.75;
+  const content = boxes.filter(b => b === rule || b.x < 60 || dividers.includes(b) ||
+    b.bindKey === 'siteTag' || b === title || b.bindKey?.startsWith('kpis.'));
+  const available = 92 - notesY;
+  // Compute the heights together. A wrapped heading pushes its own paragraph
+  // down and the next separator moves with it. Never fix the rows by index.
+  const notes = points.slice(0, 3);
+  const measure = scale => notes.map(p => {
+    const size = (pt) => Math.floor(pt * scale * 10) / 10;
+    const hd = size(15.5), bd = size(13.5), label = size(11);
+    const firstLine = hd * 1.55 / heightPt;
+    const h = rowsFor(p.hd, 31.2, hd, true) * firstLine;
+    const b = rowsFor(p.bd, 31.2, bd, false) * bd * 1.54 / heightPt;
+    const l = p.label ? rowsFor(p.label, 31.2, label, false) * label * 1.52 / heightPt : 0;
+    return { hd, bd, label, h, b, l, firstLine, total:h + b + l + (l ? 1.05 : 0.5) };
+  });
+  let rows, gap;
+  for (let scale = 100; scale >= 50; scale -= 2) {
+    rows = measure(scale / 100);
+    gap = (available - rows.reduce((sum, row) => sum + row.total, 0)) / Math.max(1, rows.length);
+    if (gap >= 2) break;
+  }
+  gap = Math.min(5, Math.max(0, gap));
+  let y = notesY;
+  rows.forEach((r, i) => {
+    const key = 'points.' + i;
+    const add = (suffix, sizePt, h, tone, bold = false) => {
+      content.push({ ...find(key + suffix), y, h, sizePt, tone, bold });
+      y += h;
+    };
+    content.push({ rule:true, x:63.2, y, w:34.8, h:0.09, alpha:38 });
+    y += gap * 0.45;
+    content.push({ x:63.2, y, w:3.1, h:r.firstLine,
+      text:String(i + 1).padStart(2, '0'), sizePt:r.hd, tone:'primary', letterSpc:1 });
+    add('.hd', r.hd, r.h, 'text', true);
+    y += 0.5;
+    add('.bd', r.bd, r.b, 'textSec');
+    if (r.l) {
+      y += 0.55;
+      add('.label', r.label, r.l, 'textBody');
+    }
+    y += gap * 0.55;
+  });
+  return content;
 }
 
 export function applyDistChars(el) {
+  if (el.closest && el.closest('.lang-en')) {
+    el.style.letterSpacing = '';
+    el.style.marginRight = '';
+    return;
+  }
   const raw = (el.textContent || '').trim();
   if (!raw || raw.length < 2) {
     el.style.letterSpacing = '0px';
@@ -351,7 +478,22 @@ function renderT09VectorsSvg(d, {
       ? ` data-vec-id="${escHtml(v.id)}" class="t09-vec-hit"`
       : '';
 
-    if (st.kind === 'dot') {
+    if (st.kind === 'elevation') {
+      const cx = Number(toSvgX(ptsArr[0][0]));
+      const cy = Number(toSvgY(ptsArr[0][1]));
+      const lbl = String(v.label || '±0.00');
+      const boxW = Math.max(58, lbl.length * 9.5 + 16);
+      if (isSel || isGroupHl) {
+        elems.push(`<circle cx="${cx}" cy="${cy}" r="18" fill="none" stroke="#F9D177" stroke-width="3" stroke-dasharray="5 3" pointer-events="none"/>`);
+      }
+      elems.push(`<polygon points="${cx},${cy} ${cx - 9},${cy - 13} ${cx + 9},${cy - 13}" fill="${clr}" stroke="#101218" stroke-width="1.4"${hitAttrs}/>`);
+      elems.push(`<line x1="${cx - 9}" y1="${cy - 13}" x2="${cx + 12 + boxW}" y2="${cy - 13}" stroke="${clr}" stroke-width="2"${hitAttrs}/>`);
+      elems.push(`<rect x="${cx + 11}" y="${cy - 33}" width="${boxW}" height="19" rx="5" fill="rgba(12,14,20,0.86)" stroke="${clr}" stroke-width="1.2"${hitAttrs}/>`);
+      elems.push(`<text x="${cx + 11 + boxW / 2}" y="${cy - 19}" fill="#FFFFFF" font-size="12.5" font-weight="700" text-anchor="middle" pointer-events="none">${escHtml(lbl)}</text>`);
+      if (!isThumb && t09Interact === 'select') {
+        elems.push(`<circle cx="${cx}" cy="${cy - 6}" r="22" fill="transparent"${hitAttrs}/>`);
+      }
+    } else if (st.kind === 'dot') {
       const sx = toSvgX(ptsArr[0][0]);
       const sy = toSvgY(ptsArr[0][1]);
       if (isSel || isGroupHl) {
@@ -509,6 +651,7 @@ export function renderSlideElement(slide, deck, opts = {}) {
   const {
     active = false,
     isThumb = false,
+    renderMode = 'edit',
     idPrefix = 'main-',
     selectedImgPath = null,
     t09Interact = 'select',
@@ -519,17 +662,41 @@ export function renderSlideElement(slide, deck, opts = {}) {
     annTool = 'none',
     selectedAnnId = null,
   } = opts;
-  const rawData = slide.data || {};
-  const d = (Array.isArray(deck?.variables) && deck.variables.length) ? resolveSlideDataVars(rawData, deck) : rawData;
+  const isEdit = !isThumb && renderMode === 'edit';
+  const nonEdit = !isEdit;
+  if (slide.type === 'T09' && slide.data) ensureT09ClosedLoop(slide.data);
+  const d = projectSlide(slide,deck).data;
   const g = deck.global || {};
   const el = document.createElement('section');
-  el.className = `slide${active ? ' active' : ''}${slide.hidden ? ' is-hidden-slide' : ''}`;
+  const isEnPrimary = deck?.meta?.lang === 'en';
+  el.className = `slide${active ? ' active' : ''}${slide.hidden ? ' is-hidden-slide' : ''}${isEnPrimary ? ' lang-en' : ''}`;
+  const editorial = editorialMode(deck);
+  if (editorial) el.classList.add('editorial');
+  if (isEnPrimary) {
+    const footer = englishFooter(deck.meta.footerEn);
+    el.style.setProperty('--footer-tracking', footer.letterSpc + 'px');
+    el.style.setProperty('--footer-size', footer.sizePt * pxPerPt + 'px');
+  }
   el.dataset.id = slide.id;
   el.dataset.type = slide.type;
 
   const imgCls = (p) => (!isThumb && selectedImgPath === p ? 'img-selected' : '');
-
-  switch (slide.type) {
+  const withFooter = editorial && deck.meta.footerAll === true && !!deck.meta.footerEn;
+  const spread = editorial && pictureSpread(slide.type,d,withFooter);
+  if (spread) {
+    const pos = b => `position:absolute;left:${b.x}%;top:${b.y}%;width:${b.w}%;height:${b.h}%`;
+    const img = spread.image;
+    const focalKey = img.imgKey==='mapImg' ? 'mapFocal' : 'items.0.focal';
+    const shade = spread.stops.map(s=>`rgba(6,9,8,${s.alpha/100}) ${s.pos}%`).join(',');
+    el.style.background = '#'+spread.background;
+    el.classList.add('picture-spread');
+    el.innerHTML = `<div class="crop-box" style="${pos(img)}">
+      <img src="${escHtml(img.src)}" style="${focalStyle(img.focal,img.fit)}" class="${imgCls(img.imgKey)}" data-img-path="${img.imgKey}" data-focal-path="${focalKey}" data-slot-label="主图" />
+      </div>` +
+      (shade ? `<div aria-hidden="true" class="photo-shade" style="position:absolute;inset:0;pointer-events:none;background:linear-gradient(to bottom,${shade})"></div>` : '') +
+      spread.rules.map(b=>`<div aria-hidden="true" style="${pos(b)};background:#${b.fill};pointer-events:none"></div>`).join('') +
+      spread.fields.map(b=>`<div class="site-field" data-bind="${b.bindKey}" style="${pos(b)};font-size:${b.sizePt*1.283}px;letter-spacing:${b.letterSpc}px;font-weight:${b.bold?700:400};color:#${b.color}">${escHtml(b.text)}</div>`).join('');
+  } else switch (slide.type) {
     case 'T01': {
       const layout = d.layout || 'classic';
       const bgAdj = resolveEffectiveBgFocal(d, g);
@@ -660,7 +827,7 @@ export function renderSlideElement(slide, deck, opts = {}) {
         <div class="crop-box t07a-bg-wrap"><img src="${escHtml(d.bg)}" style="${focalStyle(d.bgFocal)}" class="${imgCls('bg')}" data-img-path="bg" data-focal-path="bgFocal" data-slot-label="意境海报底图" /></div>
         <div class="t07a-mask-l"></div><div class="t07a-mask-r"></div><div class="t07a-mask-b"></div>
         <div class="t07a-hero-title dist-chars" data-bind="heroTitle">${escHtml(d.heroTitle)}</div>
-        <div class="t07a-hero-sub dist-chars" data-bind="heroSub">${escHtml(d.heroSub)}</div>
+        <div class="t07a-hero-sub dist-chars" data-bind="heroSub">${editorial ? escHtml(d.heroSub).replace(/(　　)([\u3400-\u9fff].*)$/, '$1<small>$2</small>') : escHtml(d.heroSub)}</div>
         <div class="t07a-rule-l"></div><div class="t07a-rule-r"></div>
         <div class="t07a-hero-en dist-chars" data-bind="heroEn">${escHtml(d.heroEn)}</div>
         ${footerHtml(deck)}`;
@@ -700,9 +867,9 @@ export function renderSlideElement(slide, deck, opts = {}) {
       break;
 
     case 'T09': {
-      ensureT09ClosedLoop(d);
       if (d.dim) el.classList.add('t09-dimmed');
       const isPlan = d.mode === 'plan';
+      if (isEnPrimary && isPlan && d.pins?.some(p => String(p.label).includes('\n'))) el.classList.add('bilingual-key');
       const pinThemeCls = d.pinTheme === 'light' ? ' is-pin-light' : (d.pinTheme === 'dark' ? ' is-pin-dark' : '');
       const legendHtml = isPlan
         ? (d.pins || []).map((pin, i) => `
@@ -710,24 +877,26 @@ export function renderSlideElement(slide, deck, opts = {}) {
               <span class="t09-badge${pinThemeCls}">${pin.num ?? i + 1}</span>
               <span data-bind="pins.${i}.label">${escHtml(pin.label)}</span>
             </div>`).join('')
-        : (d.legendLines || []).filter((lg) => !isThumb || lg.visible !== false).map((lg, i) => {
+        : (d.legendLines || []).filter((lg) => !nonEdit || lg.visible !== false).map((lg, i) => {
             const realIdx = (d.legendLines || []).indexOf(lg);
             const swatch = lg.kind === 'zone'
               ? `<rect x="4" y="2" width="44" height="12" rx="2" fill="${lg.color}" fill-opacity="${((lg.fillAlpha ?? 45) / 100).toFixed(2)}" stroke="${lg.color}" stroke-width="1.5"/>`
-              : (lg.kind === 'dot'
-                ? `<circle cx="26" cy="8" r="6" fill="${lg.color}" stroke="#FFFFFF" stroke-width="1.8"/>`
-                : `<line x1="2" y1="8" x2="${lg.arrow ? 42 : 50}" y2="8" stroke="${lg.color}" stroke-width="${Math.min(6, lg.width || 4)}" ${dashArray(lg.dash) ? `stroke-dasharray="8 4"` : ''}/>${lg.arrow ? `<polygon points="40,3 51,8 40,13" fill="${lg.color}"/>` : ''}`);
-            const isAct = !isThumb && t09ActiveLegendId === lg.id;
+              : (lg.kind === 'elevation'
+                ? `<polygon points="14,13 8,4 20,4" fill="${lg.color}"/><line x1="8" y1="4" x2="46" y2="4" stroke="${lg.color}" stroke-width="1.8"/><text x="33" y="13" fill="${lg.color}" font-size="9" font-weight="700" text-anchor="middle">±0.00</text>`
+                : (lg.kind === 'dot'
+                  ? `<circle cx="26" cy="8" r="6" fill="${lg.color}" stroke="#FFFFFF" stroke-width="1.8"/>`
+                  : `<line x1="2" y1="8" x2="${lg.arrow ? 42 : 50}" y2="8" stroke="${lg.color}" stroke-width="${Math.min(6, lg.width || 4)}" ${dashArray(lg.dash) ? `stroke-dasharray="8 4"` : ''}/>${lg.arrow ? `<polygon points="40,3 51,8 40,13" fill="${lg.color}"/>` : ''}`));
+            const isAct = isEdit && t09ActiveLegendId === lg.id;
             const hidCls = lg.visible === false ? ' is-hidden-legend' : '';
-            return `<div class="t09-legend-item t09-legend-pickable${isAct ? ' is-active' : ''}${hidCls}" data-legend-id="${escHtml(lg.id)}" title="点击选为当前绘图图例；双击文字改名"><svg class="t09-line-swatch" viewBox="0 0 52 16">${swatch}</svg><span data-bind="legendLines.${realIdx}.label">${escHtml(lg.label)}</span></div>`;
+            return `<div class="t09-legend-item${isEdit ? ' t09-legend-pickable' : ''}${isAct ? ' is-active' : ''}${hidCls}" data-legend-id="${escHtml(lg.id)}"${isEdit ? ' title="点击选为当前绘图图例；双击文字改名"' : ''}><svg class="t09-line-swatch" viewBox="0 0 52 16">${swatch}</svg><span data-bind="legendLines.${realIdx}.label">${escHtml(lg.label)}</span></div>`;
           }).join('');
 
       const activeLg = (d.legendLines || []).find((l) => l.id === t09ActiveLegendId) || d.legendLines?.[0];
-      const wrapCls = !isThumb
+      const wrapCls = isEdit
         ? (t09Interact === 'pin' ? 'interactive-pin' : (t09Interact === 'draw' ? 'interactive-draw' : 'interactive-select'))
         : '';
 
-      const canvasBarHtml = (!isThumb && !isPlan) ? `
+      const canvasBarHtml = (isEdit && !isPlan) ? `
         <div class="t09-canvas-bar" data-t09-canvas-bar>
           <button type="button" class="t09-cb-btn${t09Interact === 'select' ? ' active' : ''}" data-cb-tool="select" title="点击线条/色块选中、拖动顶点改形 (V)">↖ 选择/改点</button>
           <button type="button" class="t09-cb-btn${t09Interact === 'draw' ? ' active' : ''}" data-cb-tool="draw" title="按当前选中图例在彩平上绘制 (D)">✎ 绘制${activeLg ? `：${escHtml(activeLg.label.slice(0, 8))}` : ''}</button>
@@ -753,8 +922,8 @@ export function renderSlideElement(slide, deck, opts = {}) {
         <div class="t09-plan-wrap crop-box ${wrapCls}" data-t09-plan-wrap>
           <img src="${escHtml((d.useGlobalPlan !== false && g.masterplanImg) ? g.masterplanImg : d.planImg)}" style="${focalStyle(d.planFocal)}" class="${imgCls('planImg')}" data-img-path="planImg" data-focal-path="planFocal" data-slot-label="彩平/分析底图" />
           <div class="t09-plan-dim"></div>
-          ${isPlan ? `<div class="t09-pins-layer">${(d.pins || []).map((pin, i) => `<span class="t09-pin${pinThemeCls}" data-pin-idx="${i}" style="left:${pin.x}%;top:${pin.y}%;" title="按住拖拽调整位置">${pin.num ?? i + 1}</span>`).join('')}</div>` : ''}
-          ${!isPlan ? `<svg class="t09-vector-layer ${!isThumb && t09Interact === 'select' ? 'is-selectable' : ''}" viewBox="0 0 1355 1080" preserveAspectRatio="none">${renderT09VectorsSvg(d, { idPrefix, isThumb, selectedVecId: t09SelectedVecId, activeLegendId: t09ActiveLegendId, draftVector, t09Interact })}</svg>` : ''}
+          ${isPlan ? `<div class="t09-pins-layer">${(d.pins || []).map((pin, i) => `<span class="t09-pin${pinThemeCls}" data-pin-idx="${i}" style="left:${pin.x}%;top:${pin.y}%;"${isEdit ? ' title="按住拖拽调整位置"' : ''}>${pin.num ?? i + 1}</span>`).join('')}</div>` : ''}
+          ${!isPlan ? `<svg class="t09-vector-layer ${isEdit && t09Interact === 'select' ? 'is-selectable' : ''}" viewBox="0 0 1355 1080" preserveAspectRatio="none">${renderT09VectorsSvg(d, { idPrefix, isThumb: nonEdit, selectedVecId: t09SelectedVecId, activeLegendId: t09ActiveLegendId, draftVector, t09Interact })}</svg>` : ''}
           ${canvasBarHtml}
           ${cartoucheHtml(d.cartouchePos || 'br', !!d.hideScaleBar)}
         </div>`;
@@ -790,7 +959,7 @@ export function renderSlideElement(slide, deck, opts = {}) {
                 <polygon points="50,6 10,94 90,94" fill="url(#${gradId})" stroke="var(--cone-stroke)" stroke-width="1.8" />
                 <circle cx="50" cy="8" r="5" fill="#FFFFFF" stroke="var(--cone-stroke)" stroke-width="2" />
               </svg>
-              ${!isThumb ? '<div class="t10-rot-handle" data-t10-rot title="按住旋转视角朝向"></div>' : ''}
+              ${isEdit ? '<div class="t10-rot-handle" data-t10-rot title="按住旋转视角朝向"></div>' : ''}
             </div>
           </div>
         </div>
@@ -805,6 +974,7 @@ export function renderSlideElement(slide, deck, opts = {}) {
       const tileHtml = (i) => {
         const it = (d.items || [])[i] || { img: '', label: '', focal: { x: 50, y: 50, zoom: 1 } };
         if (!it.img) {
+          if (!isEdit) return `<div class="t11a-tile crop-box is-empty" data-tile-idx="${i}"></div>`;
           return `
             <div class="t11a-tile crop-box is-empty" data-tile-idx="${i}" data-empty-slot="items.${i}.img">
               <div class="t11a-empty-box">
@@ -813,9 +983,11 @@ export function renderSlideElement(slide, deck, opts = {}) {
               </div>
             </div>`;
         }
+        const contain = editorial && it.fit === 'contain';
+        const captioned = contain && String(it.label || '').trim();
         return `
-          <div class="t11a-tile crop-box" data-tile-idx="${i}">
-            <img src="${escHtml(it.img)}" style="${focalStyle(it.focal)}" class="${imgCls(`items.${i}.img`)}" data-img-path="items.${i}.img" data-focal-path="items.${i}.focal" data-slot-label="拼板图${i + 1}" />
+          <div class="t11a-tile crop-box${captioned ? ' drawing-caption' : ''}" data-tile-idx="${i}"${contain ? ' style="background:#040404"' : ''}>
+            <img src="${escHtml(it.img)}" style="${focalStyle(it.focal, contain ? 'contain' : null)}" class="${imgCls(`items.${i}.img`)}" data-img-path="items.${i}.img" data-focal-path="items.${i}.focal" data-slot-label="拼板图${i + 1}" />
             <div class="t11a-label" data-bind="items.${i}.label">${escHtml(it.label)}</div>
           </div>`;
       };
@@ -845,7 +1017,7 @@ export function renderSlideElement(slide, deck, opts = {}) {
       }
 
       let gutterHtml = '';
-      if (!isThumb) {
+      if (isEdit) {
         if (spec.canResizeCols && spec.cols.length > 1) {
           let acc = 0;
           for (let ci = 0; ci < spec.cols.length - 1; ci++) {
@@ -963,6 +1135,24 @@ export function renderSlideElement(slide, deck, opts = {}) {
 
     case 'T14': {
       const isTableImg = d.rightMode === 'table-image';
+      const fields = isEnPrimary && englishSiteLayout(d);
+      if (fields) {
+        el.classList.add('site-analysis');
+        const pos = b => `position:absolute;left:${b.x}%;top:${b.y}%;width:${b.w}%;height:${b.h}%`;
+        const colors = { primary:'--brand-primary', text:'--text-primary', textSec:'--text-secondary', textBody:'--text-body' };
+        el.innerHTML = headerHtml(d.titleZh, d.titleEn, true) +
+          `<div class="crop-box t14-map-wrap" style="${pos(siteImage)};border:0">
+            <img src="${escHtml(d.mapImg || g.masterplanImg)}" style="${focalStyle(d.mapFocal)}" class="${imgCls('mapImg')}" data-img-path="mapImg" data-focal-path="mapFocal" data-slot-label="场地分析图" />
+          </div>` + fields.map(b => {
+            if (b.rule) return `<div aria-hidden="true" style="${pos(b)};background:var(--brand-primary);opacity:${b.alpha/100}"></div>`;
+            const bind = b.bindKey ? ` data-bind="${escHtml(b.bindKey)}"` : '';
+            const copy = b.paras ? b.paras.map(p => p.sizePt
+              ? `<span style="font-size:${p.sizePt * pxPerPt}px;font-weight:400;letter-spacing:${p.letterSpc}px">${escHtml(p.text)}</span>`
+              : escHtml(p.text)).join('\n') : escHtml(b.text);
+            return `<div class="site-field"${bind} style="${pos(b)};color:var(${colors[b.tone]});font-weight:${b.bold?700:400};text-align:${b.align==='r'?'right':'left'};letter-spacing:${b.letterSpc}px;font-size:${b.sizePt*pxPerPt}px"><span>${copy}</span></div>`;
+          }).join('') + footerHtml(deck);
+        break;
+      }
       const tableFit = d.tableFit === 'cover' ? 'cover' : 'contain';
       el.classList.add(isTableImg ? 't14-mode-table' : 't14-mode-editorial');
       el.innerHTML = `
@@ -986,10 +1176,12 @@ export function renderSlideElement(slide, deck, opts = {}) {
               <div class="crop-box t14-table-wrap ${d.tableImg ? '' : 'is-empty'}">
                 ${d.tableImg
                   ? `<img src="${escHtml(d.tableImg)}" style="${focalStyle(d.tableFocal, tableFit)}" class="${imgCls('tableImg')}" data-img-path="tableImg" data-focal-path="tableFocal" data-slot-label="规划表格/规划图纸" />`
-                  : `<div class="t14-table-placeholder" data-img-path="tableImg" data-slot-label="规划表格/规划图纸">
+                  : (isEdit
+                    ? `<div class="t14-table-placeholder" data-img-path="tableImg" data-slot-label="规划表格/规划图纸">
                       <strong>规划经济技术指标表 / 规划图纸槽位</strong>
                       <span>点击右侧「上传规划表格/图纸」或直接从桌面拖入截图</span>
-                    </div>`}
+                    </div>`
+                    : '')}
               </div>
               <div class="t14-table-cap" data-bind="tableCaption">${escHtml(d.tableCaption || '规划经济技术指标表 / 控制性规划图纸')}</div>
             </div>
@@ -1094,10 +1286,19 @@ export function renderSlideElement(slide, deck, opts = {}) {
       break;
   }
 
-  // 叠加自由新增文本框 / 自由图片图层（支持拖拽、8点缩放、完整样式编辑与 1:1 原生 PPTX 导出）
+  const extra = withFooter && additionalFooter(slide.type,spread);
+  if (extra) {
+    el.insertAdjacentHTML('beforeend',footerHtml(deck));
+    const style = el.lastElementChild.style;
+    style.left = extra.x+'%';
+    style.width = extra.w+'%';
+    if (extra.color) style.color = '#'+extra.color;
+  }
+
+  // 叠加自由新增文本框 / 自由图片 / 原生矢量形状图层（支持拖拽、8点缩放、完整样式编辑与 1:1 原生 PPTX 导出）
   const freeItems = Array.isArray(d.freeItems) ? d.freeItems : [];
   freeItems.forEach((fi) => {
-    if (!fi || !fi.id) return;
+    if (!fi || !fi.id || fi.hidden) return;
     if (fi.kind === 'image') {
       const wrap = document.createElement('div');
       wrap.className = 'free-item free-item-img';
@@ -1117,6 +1318,50 @@ export function renderSlideElement(slide, deck, opts = {}) {
       im.setAttribute('style', focalStyle(fi.focal, fi.style?.fit || 'cover'));
       wrap.appendChild(im);
       el.appendChild(wrap);
+    } else if (fi.kind === 'shape') {
+      const sh = document.createElement('div');
+      sh.className = 'free-item free-item-shape';
+      sh.dataset.freeId = fi.id;
+      sh.dataset.freeKind = 'shape';
+      sh.dataset.shapeType = fi.shapeType || 'rect';
+      sh.style.left = `${fi.x ?? 36}%`;
+      sh.style.top = `${fi.y ?? 34}%`;
+      sh.style.width = `${fi.w ?? 18}%`;
+      sh.style.height = `${fi.h ?? (['line', 'arrow', 'biArrow'].includes(fi.shapeType) ? 4 : 18)}%`;
+      sh.style.zIndex = String(fi.z ?? 82);
+      if (fi.rot) sh.style.transform = `rotate(${fi.rot}deg)`;
+      if (fi.opacity != null && fi.opacity < 100) sh.style.opacity = String(Math.max(0.05, fi.opacity / 100));
+
+      const st = fi.style || {};
+      const fill = st.fill ?? '#A855F7';
+      const fillOp = ((st.fillAlpha ?? 22) / 100).toFixed(2);
+      const stroke = st.stroke ?? '#F9D177';
+      const sw = Math.max(0, Number(st.strokeWidth ?? 3));
+      const da = st.dash === 'dash' ? 'stroke-dasharray="10 6"' : (st.dash === 'dot' ? 'stroke-dasharray="3 5"' : '');
+      const stype = fi.shapeType || 'rect';
+      const midEnd = `${idPrefix}sh-end-${fi.id}`;
+      const midStart = `${idPrefix}sh-start-${fi.id}`;
+      let svgInner = '';
+      if (stype === 'ellipse') {
+        svgInner = `<ellipse cx="50" cy="50" rx="47" ry="47" fill="${escHtml(fill)}" fill-opacity="${fillOp}" stroke="${escHtml(stroke)}" stroke-width="${sw}" vector-effect="non-scaling-stroke" ${da}/>`;
+      } else if (stype === 'line' || stype === 'arrow' || stype === 'biArrow') {
+        const defs = `
+          <defs>
+            <marker id="${midEnd}" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><polygon points="0,1 10,5 0,9 2.5,5" fill="${escHtml(stroke)}"/></marker>
+            <marker id="${midStart}" markerWidth="10" markerHeight="10" refX="2" refY="5" orient="auto"><polygon points="10,1 0,5 10,9 7.5,5" fill="${escHtml(stroke)}"/></marker>
+          </defs>`;
+        const mEnd = (stype === 'arrow' || stype === 'biArrow') ? ` marker-end="url(#${midEnd})"` : '';
+        const mStart = stype === 'biArrow' ? ` marker-start="url(#${midStart})"` : '';
+        svgInner = `${defs}<line x1="${stype === 'biArrow' ? 8 : 2}" y1="50" x2="${stype === 'line' ? 98 : 92}" y2="50" stroke="${escHtml(stroke)}" stroke-width="${Math.max(2, sw)}" stroke-linecap="round" vector-effect="non-scaling-stroke" ${da}${mStart}${mEnd}/>`;
+      } else {
+        const rx = stype === 'roundRect' ? Math.max(4, Number(st.radius ?? 14)) : 0;
+        svgInner = `<rect x="2" y="2" width="96" height="96" rx="${rx}" ry="${rx}" fill="${escHtml(fill)}" fill-opacity="${fillOp}" stroke="${escHtml(stroke)}" stroke-width="${sw}" vector-effect="non-scaling-stroke" ${da}/>`;
+      }
+      const lblHtml = fi.label
+        ? `<div class="free-shape-label" style="color:${escHtml(st.labelColor || '#FFFFFF')};font-size:${Number(st.labelSize || 18)}px;font-weight:600;">${escHtml(fi.label)}</div>`
+        : '';
+      sh.innerHTML = `<svg class="free-shape-svg" viewBox="0 0 100 100" preserveAspectRatio="none">${svgInner}</svg>${lblHtml}`;
+      el.appendChild(sh);
     } else {
       const tb = document.createElement('div');
       tb.className = 'free-item free-item-text';
@@ -1174,12 +1419,12 @@ export function renderSlideElement(slide, deck, opts = {}) {
       }
     });
 
-    const tagsHtml = anns.filter((a) => a.label || a.kind === 'callout').map((a) => {
+    const tagsHtml = anns.filter((a) => (a.label || a.text) || a.kind === 'callout').map((a) => {
       const clr = a.color || '#FF3B30';
-      const isSel = !isThumb && selectedAnnId === a.id;
+      const isSel = isEdit && selectedAnnId === a.id;
       const leftPct = a.kind === 'callout' ? (a.x1 ?? 40) : a.x;
       const topPct = a.kind === 'callout' ? Math.max(0.8, (a.y1 ?? 30) - 3.4) : Math.max(0.8, a.y - 3.3);
-      return `<div class="ann-tag${isSel ? ' is-selected' : ''}" data-ann-id="${escHtml(a.id)}" style="left:${leftPct}%;top:${topPct}%;background:${escHtml(clr)};${a.kind === 'callout' ? 'transform:translateX(-50%);' : ''}">${escHtml(a.label || '修改标注')}</div>`;
+      return `<div class="ann-tag${isSel ? ' is-selected' : ''}" data-ann-id="${escHtml(a.id)}" style="left:${leftPct}%;top:${topPct}%;background:${escHtml(clr)};${a.kind === 'callout' ? 'transform:translateX(-50%);' : ''}">${escHtml(a.label || a.text || '修改标注')}</div>`;
     }).join('');
 
     annWrap.innerHTML = `

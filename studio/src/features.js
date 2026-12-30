@@ -95,7 +95,7 @@ function collectSlideImages(slide, deck) {
 // 递归提取页面内所有字符串用于占位字扫描
 function collectSlideStrings(obj, out = []) {
   if (typeof obj === 'string') {
-    if (!obj.startsWith('library/') && !obj.startsWith('assets/') && !obj.startsWith('data:') && !/^#[0-9a-f]{6}$/i.test(obj)) {
+    if (!obj.startsWith('library/') && !obj.startsWith('assets/') && !obj.startsWith('links/') && !obj.startsWith('data:') && !/^#[0-9a-f]{6}$/i.test(obj)) {
       out.push(obj);
     }
   } else if (Array.isArray(obj)) {
@@ -131,7 +131,7 @@ export async function runPreflightAudit(deck) {
   // 1. 服务端校验所有图片存在性与分辨率
   let mediaMap = {};
   try {
-    const r = await fetch('/api/preflight-media', {
+    const r = await fetch('api/preflight-media', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ srcs: allSrcs }),
@@ -228,7 +228,7 @@ export async function runPreflightAudit(deck) {
 export function bindAnnotationInteractions(slideEl, slide, ctx) {
   const overlay = slideEl.querySelector('[data-ann-overlay]');
   if (!overlay) return;
-  const { annTool, annColor, getSpaceDown, onSelectAnn, onCommit, onRenderActive, onAutoSave } = ctx;
+  const { annTool, annColor, getSpaceDown, onSelectAnn, onCommit, onPushUndo, onRenderActive, onAutoSave } = ctx;
   if (annTool === 'none') return;
 
   const clientToSlidePct = (ev, fixedRect = null) => {
@@ -246,9 +246,9 @@ export function bindAnnotationInteractions(slideEl, slide, ctx) {
       const id = node.dataset.annId;
       const ann = (slide.annotations || []).find((a) => a.id === id);
       if (!ann) return;
-      const next = window.prompt('输入修改圈注说明文字（留空隐藏标签）：', ann.label || '');
+      const next = window.prompt('输入修改圈注说明文字（留空隐藏标签）：', ann.label || ann.text || '');
       if (next === null) return;
-      onCommit(() => { ann.label = next.trim(); });
+      onCommit(() => { ann.label = next.trim(); delete ann.text; });
     });
 
     node.addEventListener('mousedown', (e) => {
@@ -270,7 +270,7 @@ export function bindAnnotationInteractions(slideEl, slide, ctx) {
         const [cx, cy] = clientToSlidePct(ev, dragRect);
         const dx = cx - sx, dy = cy - sy;
         if (!moved && Math.hypot(dx, dy) < 0.4) return;
-        moved = true;
+        if (!moved) { onPushUndo?.(); moved = true; }
         if (ann.kind === 'callout') {
           ann.x1 = Math.max(1, Math.min(99, Math.round((orig.x1 + dx) * 10) / 10));
           ann.y1 = Math.max(1, Math.min(99, Math.round((orig.y1 + dy) * 10) / 10));

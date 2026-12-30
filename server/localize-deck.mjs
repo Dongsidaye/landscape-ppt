@@ -397,14 +397,16 @@ function makeBilingualText(text) {
 }
 
 function isProtectedField(key, val) {
-  if (typeof val !== 'string') return true;
+  if (['key','legendId','bindKey','layout','fontFamily','_elStyle','_elLayout','_fontScale','planScale'].includes(key)) return true;
+  if (typeof val !== 'string') return false;
   if (['id', 'type', 'mode', 'theme', 'region', 'logoPreset', 'backdropPreset', 'bg', 'heroImg', 'planImg', 'minimapImg', 'src', 'img', 'before', 'after', 'color', 'dash', 'kind', 'orientation', 'coverLayout', 'audiencePreset'].includes(key)) return true;
-  if (val.startsWith('assets/') || val.startsWith('library/') || val.startsWith('data:') || val.startsWith('#') || /^https?:\/\//i.test(val)) return true;
+  if (val.startsWith('assets/') || val.startsWith('links/') || val.startsWith('library/') || val.startsWith('data:') || val.startsWith('#') || /^https?:\/\//i.test(val)) return true;
   return false;
 }
 
 function transformObjectStrings(obj, fn, parentKey = '') {
-  if (typeof obj === 'string') return isProtectedField(parentKey, obj) ? obj : fn(obj, parentKey);
+  if (typeof obj === 'string') return isProtectedField(parentKey, obj) ? obj : obj.split(/(\{\{[^{}]+\}\})/g)
+    .map(part=>part.startsWith('{{') ? part : part.replace(/\S(?:[\s\S]*\S)?/, t=>fn(t,parentKey))).join('');
   if (Array.isArray(obj)) return obj.map((v) => transformObjectStrings(v, fn, parentKey));
   if (obj && typeof obj === 'object') {
     const out = {};
@@ -471,17 +473,16 @@ export function deriveLocalizedProject({
     const s = { ...slide };
     s.data = transformObjectStrings(slide.data || {}, applyTransform);
     if (s.speakerNotes) {
-      s.speakerNotes = mode === 'zh-TW'
-        ? convertZhToTraditional(s.speakerNotes)
-        : (mode === 'en' ? translateTextToEn(s.speakerNotes) : s.speakerNotes);
+      s.speakerNotes = transformObjectStrings(s.speakerNotes, applyTransform, 'speakerNotes');
     }
     // For English mode, apply font scale convergence on dense title boxes (including T01 cover lines) to prevent overflow
     if (mode === 'en') {
-      s.fontScales = { ...(s.fontScales || {}) };
-      if (!s.fontScales.titleZh) s.fontScales.titleZh = 0.85;
+      s.data = s.data || {};
+      s.data._fontScale = { ...(s.data._fontScale || {}) };
+      if (!s.data._fontScale.titleZh) s.data._fontScale.titleZh = 0.85;
       if (s.type === 'T01') {
-        if (!s.fontScales.titleLine1) s.fontScales.titleLine1 = 0.72;
-        if (!s.fontScales.titleLine2) s.fontScales.titleLine2 = 0.72;
+        if (!s.data._fontScale.titleLine1) s.data._fontScale.titleLine1 = 0.72;
+        if (!s.data._fontScale.titleLine2) s.data._fontScale.titleLine2 = 0.72;
       }
     }
     return s;

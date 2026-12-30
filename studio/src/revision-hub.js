@@ -193,7 +193,7 @@ export function initRevisionHub(hooks) {
 
   async function loadVersionsForBaseline() {
     try {
-      const r = await fetch('/api/versions');
+      const r = await fetch('api/versions');
       const data = await r.json();
       versionsCache = Array.isArray(data.versions) ? data.versions : (Array.isArray(data) ? data : []);
       baselineSelect.innerHTML = '<option value="">自动使用各条目修改前原图 / 历史旧图库</option>';
@@ -296,7 +296,7 @@ export function initRevisionHub(hooks) {
             w: 24,
             h: 18,
             color: '#FF3B30',
-            text: `${rev.code || 'R'} ${String(rev.comment || '').slice(0, 28)}`,
+            label: `${rev.code || 'R'} ${String(rev.comment || '').slice(0, 28)}`,
           };
           slide.annotations.push(existingAnn);
           rev.annotationId = annId;
@@ -319,7 +319,10 @@ export function initRevisionHub(hooks) {
       });
 
       const replyInp = row.querySelector('.rv-reply-inp');
+      let replyEditing = false;
+      replyInp.addEventListener('blur', () => { replyEditing = false; });
       replyInp.addEventListener('input', () => {
+        if (!replyEditing) { pushUndo(); replyEditing = true; }
         rev.reply = replyInp.value;
         rev.updatedAt = new Date().toISOString();
         scheduleAutoSave();
@@ -409,13 +412,14 @@ export function initRevisionHub(hooks) {
     try {
       const deck = getDeck();
       const revs = ensureRevisions();
-      const res = await fetch('/api/revisions/parse', {
+      const res = await fetch('api/revisions/parse', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text, deck, existingCount: revs.length }),
       });
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      if (getDeck() !== deck) throw new Error('当前工程已变更，请重试');
       pushUndo();
       revs.push(...(data.revisions || []));
       minutesText.value = '';
@@ -438,13 +442,14 @@ export function initRevisionHub(hooks) {
       const reviewPackage = JSON.parse(text);
       const deck = getDeck();
       const revs = ensureRevisions();
-      const res = await fetch('/api/revisions/import-web-review', {
+      const res = await fetch('api/revisions/import-web-review', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ reviewPackage, deck, existingCount: revs.length }),
       });
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      if (getDeck() !== deck) throw new Error('当前工程已变更，请重试');
       pushUndo();
       revs.push(...(data.revisions || []));
       (data.annotationsToAdd || []).forEach((item) => {
@@ -479,7 +484,7 @@ export function initRevisionHub(hooks) {
     btn.disabled = true; btn.textContent = '生成对照页中...';
     try {
       const deck = getDeck();
-      const res = await fetch('/api/revisions/generate-closure', {
+      const res = await fetch('api/revisions/generate-closure', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -491,6 +496,7 @@ export function initRevisionHub(hooks) {
       });
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      if (getDeck() !== deck) throw new Error('当前工程已变更，请重试');
       pushUndo();
       // Insert after TOC/Cover (index 2) or at end of existing T05/T06 block
       let insertAt = Math.min(2, deck.slides.length);
@@ -529,7 +535,7 @@ export function initRevisionHub(hooks) {
         w: Number(bbox.w.toFixed(2)),
         h: Number(bbox.h.toFixed(2)),
         color: '#FF3B30',
-        text: `${code} ${comment.trim().slice(0, 32)}`,
+        label: `${code} ${comment.trim().slice(0, 32)}`,
       });
     } else {
       slide.annotations.push({
@@ -540,7 +546,7 @@ export function initRevisionHub(hooks) {
         x2: 50,
         y2: 40,
         color: '#FF3B30',
-        text: `${code} ${comment.trim().slice(0, 32)}`,
+        label: `${code} ${comment.trim().slice(0, 32)}`,
       });
     }
     const now = new Date().toISOString();

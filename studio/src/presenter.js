@@ -1,3 +1,4 @@
+import { projectSlide, resolveDeckTextVariables } from './deck-model.mjs';
 /* ==========================================================================
    全屏网页汇报演示模块 (studio/src/presenter.js)
    对标 Apple Keynote / PowerPoint 专业汇报体验：
@@ -244,7 +245,7 @@ export function initPresenterMode(hooks) {
     filmstripList.innerHTML = '';
     visibleIndices.forEach((slideIdx, p) => {
       const s = deck.slides[slideIdx];
-      const title = s?.data?.titleZh || s?.data?.titleLine1 || s?.data?.heroTitle || s?.type || '';
+      const title = resolveDeckTextVariables(s?.data?.titleZh || s?.data?.titleLine1 || s?.data?.heroTitle || s?.type || '', deck);
       const card = document.createElement('button');
       card.type = 'button';
       card.className = `pres-thumb${p === pos ? ' active' : ''}`;
@@ -312,10 +313,10 @@ export function initPresenterMode(hooks) {
       layer.classList.add('fade-in');
     }
 
-    const slideEl = renderSlideElement(slide, deck, { active: true, isThumb: false, idPrefix: `pres-${pos}-` });
+    const slideEl = renderSlideElement(slide, deck, { active: true, isThumb: false, renderMode: 'present', idPrefix: `pres-${pos}-` });
     // 演示态彻底禁用所有可编辑态与标注抓手，确保 100% 纯净演示
     slideEl.querySelectorAll('[contenteditable]').forEach((n) => n.removeAttribute('contenteditable'));
-    slideEl.querySelectorAll('.t09-canvas-bar, .t10-rot-handle, .t09-v-handle, .t09-v-mid, .t09-draft-layer, .id-grabber, .id-content-box, .t11a-gutter, .t11a-empty-slot').forEach((n) => n.remove());
+    slideEl.querySelectorAll('.t09-canvas-bar, .t10-rot-handle, .t09-v-handle, .t09-v-mid, .t09-draft-layer, .id-grabber, .id-content-box, .t11a-gutter, .t11a-empty-box, .t14-table-placeholder').forEach((n) => n.remove());
     layer.appendChild(slideEl);
     stageSlot.appendChild(layer);
     applyFontScalesIn(slideEl, slide);
@@ -330,7 +331,7 @@ export function initPresenterMode(hooks) {
     // 更新底栏计数器、进度条与标题
     const total = visibleIndices.length;
     if (counterBtn) counterBtn.textContent = `${String(pos + 1).padStart(2, '0')} / ${String(total).padStart(2, '0')}`;
-    const title = slide.data?.titleZh || slide.data?.titleLine1 || slide.data?.heroTitle || slide.type || '';
+    const title = resolveDeckTextVariables(slide.data?.titleZh || slide.data?.titleLine1 || slide.data?.heroTitle || slide.type || '', deck);
     if (slideTitleEl) slideTitleEl.textContent = title;
     if (progressBar) progressBar.style.width = `${(((pos + 1) / Math.max(1, total)) * 100).toFixed(2)}%`;
     if (btnPrev) btnPrev.disabled = pos <= 0;
@@ -346,7 +347,7 @@ export function initPresenterMode(hooks) {
     if (!notesCard || !notesBody) return;
     const deck = hooks.getDeck();
     const sIdx = visibleIndices[pos];
-    const slide = deck?.slides?.[sIdx];
+    const slide = projectSlide(deck.slides[sIdx], deck);
     const raw = String(slide?.speakerNotes || '').trim();
     const sec = raw ? Math.max(8, Math.round(raw.replace(/\s+/g, '').length / 3.8)) : 0;
     if (notesMeta) {
@@ -445,7 +446,7 @@ export function initPresenterMode(hooks) {
     visibleIndices = deck.slides
       .map((s, idx) => (s.hidden ? -1 : idx))
       .filter((idx) => idx >= 0);
-    if (!visibleIndices.length) visibleIndices = deck.slides.map((_, idx) => idx);
+    if (!visibleIndices.length) return hooks.showToast?.('没有可演示的可见页');
 
     const curSlideIdx = hooks.getCurrentIdx();
     if (fromStart) {
@@ -689,6 +690,9 @@ export function initPresenterMode(hooks) {
       else if (notesOpen) toggleNotesCard(false);
       else if (filmstrip?.classList.contains('open')) toggleFilmstrip(false);
       else if (tool !== 'none') setTool('none');
+      else if (hooks.standalone) {
+        if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+      }
       else stop();
       return;
     }

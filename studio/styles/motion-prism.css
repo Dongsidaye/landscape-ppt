@@ -1,0 +1,306 @@
+/* ==========================================================================
+   Motion Prism · Magic UI Border Beam + 21st.dev 虹彩语音光环 + 液态玻璃微动效
+   (studio/styles/motion-prism.css)
+   - 主色板：紫罗兰 #A855F7 → 品红 #EC4899 → 冰蓝 #38BDF8 虹彩流光
+   - 彻底替换旧版廉价红光麦克风，为 AI 对话框/语音输入/焦点卡片注入高定光学质感
+   ========================================================================== */
+
+@property --beam-angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@keyframes mpBeamOrbit {
+  to { --beam-angle: 360deg; }
+}
+
+@keyframes mpOrbFluid {
+  0%   { background-position: 0% 50%; transform: scale(1); }
+  50%  { background-position: 100% 50%; transform: scale(1.04); }
+  100% { background-position: 0% 50%; transform: scale(1); }
+}
+
+@keyframes mpAuraPulse {
+  0%   { transform: scale(0.96); opacity: 0.72; }
+  100% { transform: scale(1.78); opacity: 0; }
+}
+
+@keyframes mpRippleOut {
+  0%   { transform: translate(-50%, -50%) scale(0.08); opacity: 0.86; }
+  70%  { opacity: 0.36; }
+  100% { transform: translate(-50%, -50%) scale(2.45); opacity: 0; }
+}
+
+@keyframes mpSlideReveal {
+  0%   { opacity: 0.58; transform: translateY(4px) scale(0.996); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+:root {
+  --mp-violet: #A855F7;
+  --mp-magenta: #EC4899;
+  --mp-cyan: #38BDF8;
+  --mp-indigo: #6366F1;
+  --mp-beam-glow: 0 12px 34px rgba(168, 85, 247, 0.22), 0 0 0 1px rgba(168, 85, 247, 0.24);
+  --mp-voice-glow: 0 14px 40px rgba(168, 85, 247, 0.28), 0 6px 24px rgba(56, 189, 248, 0.20);
+  --mp-ripple-bg: radial-gradient(circle, rgba(168, 85, 247, 0.24) 0%, rgba(56, 189, 248, 0.12) 48%, transparent 74%);
+}
+
+body[data-ui-mode="dark"] {
+  --mp-beam-glow: 0 14px 40px rgba(168, 85, 247, 0.32), 0 0 0 1px rgba(192, 132, 252, 0.32);
+  --mp-voice-glow: 0 16px 46px rgba(168, 85, 247, 0.38), 0 8px 28px rgba(236, 72, 153, 0.24);
+  --mp-ripple-bg: radial-gradient(circle, rgba(192, 132, 252, 0.32) 0%, rgba(56, 189, 248, 0.16) 48%, transparent 74%);
+}
+
+/* ==========================================================================
+   1. Magic UI Border Beam · AI 对话舱（聚焦 / 思考 / 语音全态紫粉蓝虹彩流光）
+   ========================================================================== */
+.ai-dock-bar {
+  position: relative;
+  transition: box-shadow 0.36s cubic-bezier(0.22, 1, 0.36, 1), transform 0.32s var(--spring-snappy, ease);
+}
+
+/* 细锐流光边束（始终以极轻透明度微亮，聚焦/思考/录音时点亮流动） */
+.ai-dock-bar::after {
+  content: "";
+  position: absolute;
+  inset: -1.5px;
+  border-radius: inherit;
+  padding: 1.75px;
+  background: conic-gradient(
+    from var(--beam-angle),
+    transparent 0deg,
+    transparent 185deg,
+    rgba(168, 85, 247, 0.0) 195deg,
+    var(--mp-violet) 245deg,
+    var(--mp-magenta) 292deg,
+    var(--mp-cyan) 338deg,
+    transparent 360deg
+  );
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: 6;
+  opacity: 0.28;
+  animation: mpBeamOrbit 7.5s linear infinite;
+  transition: opacity 0.3s ease;
+}
+
+.ai-dock-bar:hover::after {
+  opacity: 0.56;
+  animation-duration: 5.2s;
+}
+
+.ai-dock-bar:focus-within {
+  box-shadow: var(--mp-beam-glow) !important;
+}
+.ai-dock-bar:focus-within::after {
+  opacity: 1;
+  animation-duration: 3.4s;
+}
+
+.ai-dock-bar.thinking {
+  box-shadow: var(--mp-beam-glow) !important;
+}
+.ai-dock-bar.thinking::after {
+  opacity: 1;
+  animation-duration: 1.65s;
+}
+
+/* 彻底覆盖旧版丑陋红圈！录音态切换为紫罗兰 → 品红 → 冰蓝虹彩流光双环 */
+.ai-dock-bar.recording {
+  box-shadow: var(--mp-voice-glow) !important;
+  border-color: rgba(168, 85, 247, 0.34) !important;
+}
+.ai-dock-bar.recording::after {
+  opacity: 1;
+  padding: 2px;
+  background: conic-gradient(
+    from var(--beam-angle),
+    rgba(56, 189, 248, 0.22) 0deg,
+    var(--mp-violet) 95deg,
+    var(--mp-magenta) 185deg,
+    var(--mp-cyan) 275deg,
+    rgba(168, 85, 247, 0.45) 360deg
+  );
+  animation-duration: 1.9s;
+}
+
+/* ==========================================================================
+   2. 21st.dev / Kokonut UI 彩色炫光 Voice 组件（无红光 · 虹彩流体光球 + 7 柱声纹）
+   ========================================================================== */
+#btnAiMic.ai-icon-btn.mic {
+  position: relative;
+  overflow: visible;
+  transition: transform 0.26s var(--spring-snappy, ease), box-shadow 0.3s ease, background 0.3s ease;
+}
+
+#btnAiMic.ai-icon-btn.mic.recording {
+  background: linear-gradient(135deg, #A855F7 0%, #EC4899 50%, #38BDF8 100%) !important;
+  background-size: 220% 220% !important;
+  border-color: rgba(255, 255, 255, 0.72) !important;
+  color: #FFFFFF !important;
+  box-shadow: 0 0 18px rgba(168, 85, 247, 0.56), 0 0 8px rgba(236, 72, 153, 0.44) !important;
+  animation: mpOrbFluid 2.4s ease-in-out infinite !important;
+}
+
+#btnAiMic.ai-icon-btn.mic.recording::before,
+#btnAiMic.ai-icon-btn.mic.recording::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: 999px;
+  pointer-events: none;
+  border: 1.5px solid rgba(168, 85, 247, 0.52);
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.36);
+  animation: mpAuraPulse 1.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+#btnAiMic.ai-icon-btn.mic.recording::after {
+  border-color: rgba(236, 72, 153, 0.46);
+  animation-delay: 0.9s;
+}
+
+/* 7 柱紫粉蓝渐变流体声纹条（平时 0px 收拢，录音时弹簧丝滑展开） */
+.mp-voice-wave {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2.5px;
+  height: 24px;
+  width: 0;
+  opacity: 0;
+  overflow: hidden;
+  pointer-events: none;
+  flex-shrink: 0;
+  transition: width 0.32s var(--spring-snappy, ease), opacity 0.24s ease, margin 0.28s ease;
+}
+.ai-dock-bar.recording .mp-voice-wave {
+  width: 46px;
+  opacity: 1;
+  margin: 0 2px;
+}
+.mp-wave-bar {
+  width: 3px;
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #38BDF8 0%, #A855F7 52%, #EC4899 100%);
+  box-shadow: 0 0 6px rgba(168, 85, 247, 0.35);
+  transition: height 0.08s ease;
+}
+
+/* 录音状态标签改用高级紫蓝玻璃胶囊，告别大红字 */
+.ai-dock-bar.recording .ai-voice-status.show {
+  background: linear-gradient(135deg, rgba(168, 85, 247, 0.16), rgba(56, 189, 248, 0.14)) !important;
+  border: 1px solid rgba(168, 85, 247, 0.34) !important;
+  color: var(--ui-text-1) !important;
+  border-radius: 999px;
+  padding: 2px 9px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* AI 对话栏左侧星芒按钮：极光内辉微动 */
+#btnAiToggleDrawer.ai-icon-btn.spark {
+  background: linear-gradient(135deg, rgba(168, 85, 247, 0.16), rgba(236, 72, 153, 0.10), rgba(56, 189, 248, 0.16));
+  border: 1px solid rgba(168, 85, 247, 0.28);
+  color: #A855F7;
+}
+body[data-ui-mode="dark"] #btnAiToggleDrawer.ai-icon-btn.spark {
+  color: #C084FC;
+}
+.ai-dock-bar.thinking #btnAiToggleDrawer.ai-icon-btn.spark {
+  background: linear-gradient(135deg, #A855F7, #EC4899, #38BDF8);
+  background-size: 200% 200%;
+  color: #fff;
+  animation: mpOrbFluid 1.6s ease-in-out infinite;
+}
+
+/* AI 配图浮层 & CAD 自动导入浮层同样启用轻量 Border Beam */
+#aiImgPopover::after,
+.mp-beam-surface::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1.5px;
+  background: conic-gradient(
+    from var(--beam-angle),
+    transparent 0deg,
+    transparent 210deg,
+    var(--mp-violet) 265deg,
+    var(--mp-magenta) 312deg,
+    var(--mp-cyan) 348deg,
+    transparent 360deg
+  );
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  animation: mpBeamOrbit 5.6s linear infinite;
+  opacity: 0.72;
+}
+
+/* ==========================================================================
+   3. Cursor-Tracking Ambient Glow + 液态点击涟漪 + 柔和切页浮现
+   ========================================================================== */
+.mc-glow-card {
+  position: relative;
+}
+.mc-glow-card::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1.25px;
+  background: radial-gradient(
+    180px circle at var(--mx, -200px) var(--my, -200px),
+    rgba(168, 85, 247, 0.65),
+    rgba(236, 72, 153, 0.35) 38%,
+    rgba(56, 189, 248, 0.20) 64%,
+    transparent 82%
+  );
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.24s ease;
+}
+.mc-glow-card:hover::before {
+  opacity: 1;
+}
+
+.mp-ripple-wave {
+  position: absolute;
+  border-radius: 999px;
+  pointer-events: none;
+  background: var(--mp-ripple-bg);
+  animation: mpRippleOut 0.52s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  z-index: 5;
+}
+
+/* 舞台幻灯片轻柔光学切入（仅编辑区主舞台，绝不影响打印/PDF） */
+#deck > .slide.mp-enter {
+  animation: mpSlideReveal 0.19s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Logo 悬浮微光 */
+.brand-lockup:hover .brand-emblem-svg {
+  filter: drop-shadow(0 0 8px rgba(168, 85, 247, 0.35));
+  transition: filter 0.25s ease, transform 0.28s var(--spring-snappy, ease);
+  transform: scale(1.04);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ai-dock-bar::after,
+  #aiImgPopover::after,
+  .mp-beam-surface::after,
+  #btnAiMic.ai-icon-btn.mic.recording,
+  #btnAiMic.ai-icon-btn.mic.recording::before,
+  #btnAiMic.ai-icon-btn.mic.recording::after,
+  #deck > .slide.mp-enter {
+    animation: none !important;
+  }
+}

@@ -6,6 +6,7 @@
       直接浏览另一个本地项目或 .lppt 便携包的全部页面，勾选后自动拷贝图片资产、适配当前皮肤并安全插入
    ========================================================================== */
 
+import { validatePackage, storeAsset } from './asset-store.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import JSZip from 'jszip';
@@ -28,7 +29,7 @@ function sanitizeSlug(name, fallback = 'landscape-deck') {
     .replace(/\s+/g, '_')
     .replace(/^_+|_+$/g, '')
     .slice(0, 48);
-  return s || fallback;
+  return !s || s.startsWith('.') ? fallback : s;
 }
 
 function uid(prefix = 's') {
@@ -38,7 +39,7 @@ function uid(prefix = 's') {
 function collectAssetRefs(obj, out = new Set()) {
   if (typeof obj === 'string') {
     const clean = obj.split('?')[0].split('#')[0].replace(/\\/g, '/');
-    if (clean.startsWith('assets/')) out.add(clean);
+    if (clean.startsWith('assets/') || clean.startsWith('links/')) out.add(clean);
     return out;
   }
   if (Array.isArray(obj)) { obj.forEach((v) => collectAssetRefs(v, out)); return out; }
@@ -186,7 +187,7 @@ export function createProjectFromWizard({
   });
 
   deck.global = deck.global || {};
-  deck.global.logoPreset = logo || 'great-landscape';
+  deck.global.logoMode = logo || 'great-landscape';
 
   if (preset === 'strategy-minimal') {
     // 公司首选「前期意向 + 平面碰撞」极简策略册：T01 + T02 + T09(plan) + T07A + T04 + T11A + T13
@@ -221,7 +222,6 @@ export function createProjectFromWizard({
 
   // Initialize default project KPI variables table
   deck.variables = [
-    { key: '项目名', value: deck.meta.title, unit: '' },
     { key: '总用地面积', value: '32800', unit: '㎡' },
     { key: '景观面积', value: '24600', unit: '㎡' },
     { key: '绿地率', value: '35.2', unit: '%' },
@@ -229,7 +229,12 @@ export function createProjectFromWizard({
     { key: '单方造价', value: '680', unit: '元/㎡' },
   ];
 
-  fs.mkdirSync(targetDir, { recursive: true });
+  fs.mkdirSync(baseParent,{recursive:true});
+  try { fs.mkdirSync(targetDir); }
+  catch(e) {
+    if(e.code!=='EEXIST') throw e;
+    targetDir=fs.mkdtempSync(path.join(baseParent,slug+'_'));
+  }
   ensureProjectScaffold(targetDir, libraryDir);
   writeDeckAtomic(targetDir, deck);
   syncManifest(targetDir, deck);
@@ -255,7 +260,7 @@ export async function inspectSourceForCherryPick({ sourceDir = '', packageBase64
     const zip = await JSZip.loadAsync(Buffer.from(rawB64, 'base64'));
     const deckEntry = zip.file('deck.json');
     if (!deckEntry) throw new Error('便携工程包内缺少 deck.json');
-    deck = JSON.parse(await deckEntry.async('string'));
+    deck = (await validatePackage(zip)).deck;
   } else {
     resolvedDir = path.resolve(String(sourceDir || '').trim());
     const deckPath = path.join(resolvedDir, 'deck.json');
@@ -310,7 +315,7 @@ export async function commitCrossProjectExtract({
     zip = await JSZip.loadAsync(Buffer.from(rawB64, 'base64'));
     const deckEntry = zip.file('deck.json');
     if (!deckEntry) throw new Error('工程包内缺少 deck.json');
-    sourceDeck = JSON.parse(await deckEntry.async('string'));
+    sourceDeck = (await validatePackage(zip)).deck;
   } else {
     absSource = fs.realpathSync(path.resolve(String(sourceDir || '').trim()));
     sourceDeck = readDeck(absSource);
@@ -324,7 +329,7 @@ export async function commitCrossProjectExtract({
   if (!pickedRaw.length) throw new Error('所选页码在源方案中不存在');
 
   // Create pre-extract safety checkpoint
-  createVersion(absTarget, targetDeck, { kind: 'auto', name: '跨方案抽页前自动保护点', force: true });
+  createVersion(absTarget, targetDeck, { kind: 'pre-restore', name: '跨方案抽页前自动保护点' });
 
   // Copy all referenced assets/* into targetDeckDir/assets/ with unique safe names
   const assetsDir = path.join(absTarget, 'assets');
@@ -346,13 +351,11 @@ export async function commitCrossProjectExtract({
           buf = fs.readFileSync(srcAbs);
         }
       }
-      if (!buf) continue;
+      if (!buf) throw new Error('抽页缺少素材 '+ref);
       const ext = path.extname(ref) || '.png';
-      const stem = path.basename(ref, ext).replace(/[^a-zA-Z0-9\u4e00-\u9fff_-]/g, '_').slice(0, 32) || 'img';
-      const newRel = `assets/xpick_${Date.now().toString(36)}_${copiedAssets}_${stem}${ext}`;
-      fs.writeFileSync(path.join(absTarget, newRel), buf);
-      remap.set(ref, newRel);
-      copiedAssets++;
+      const stored=storeAsset(absTarget,buf,'picked'+ext,{prefix:'xpick'});
+      remap.set(ref,stored.src);
+      if (stored.created) copiedAssets++;
     }
   }
 

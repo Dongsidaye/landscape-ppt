@@ -60,20 +60,31 @@ export function initVariablesAndConsistency(hooks) {
   const rowsWrap = backdrop.querySelector('#vmRows');
   const auditInline = backdrop.querySelector('#vmAuditInline');
 
+  function readVariables() {
+    const deck = getDeck();
+    return Array.isArray(deck?.variables) ? deck.variables : [];
+  }
+
   function ensureVariables() {
     const deck = getDeck();
     if (!deck) return [];
-    if (!Array.isArray(deck.variables)) {
-      deck.variables = DEFAULT_VARS.map((v) => ({ ...v }));
-    }
+    if (!Array.isArray(deck.variables)) deck.variables = [];
     return deck.variables;
   }
 
   function renderRows() {
-    const vars = ensureVariables();
+    const vars = readVariables();
     rowsWrap.innerHTML = '';
     if (!vars.length) {
-      rowsWrap.innerHTML = '<div class="vm-empty">暂无自定义指标变量，点击上方「+ 新增指标变量」或导入 Excel 指标表。</div>';
+      rowsWrap.innerHTML = '<div class="vm-empty">暂无自定义指标变量，点击上方「+ 新增指标变量」或导入 Excel 指标表。<button type="button" id="vmBtnSeedDefaults" class="qa-btn" style="margin-left:10px;">填入 5 项常用示范指标</button></div>';
+      rowsWrap.querySelector('#vmBtnSeedDefaults')?.addEventListener('click', () => {
+        pushUndo();
+        const target = ensureVariables();
+        DEFAULT_VARS.forEach((v) => target.push({ ...v }));
+        scheduleAutoSave();
+        renderRows();
+        renderAll();
+      });
       return;
     }
     vars.forEach((v, idx) => {
@@ -97,8 +108,14 @@ export function initVariablesAndConsistency(hooks) {
         renderAll();
       };
       kInp.addEventListener('change', () => { pushUndo(); sync(); });
-      vInp.addEventListener('input', sync);
-      uInp.addEventListener('input', sync);
+      for (const field of [vInp,uInp]) {
+        let editing=false;
+        field.addEventListener('blur',()=>{ editing=false; });
+        field.addEventListener('input',()=>{
+          if(!editing) { pushUndo(); editing=true; }
+          sync();
+        });
+      }
       row.querySelector('.vm-copy').addEventListener('click', async () => {
         const token = `{{${v.key || '指标名'}}}`;
         try { await navigator.clipboard.writeText(token); } catch (_) {}
@@ -116,7 +133,7 @@ export function initVariablesAndConsistency(hooks) {
   }
 
   async function runAudit() {
-    const res = await fetch('/api/project/consistency-audit', {
+    const res = await fetch('api/project/consistency-audit', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ deck: getDeck() }),
@@ -166,7 +183,7 @@ export function initVariablesAndConsistency(hooks) {
         });
         body = { dataBase64: b64 };
       }
-      const res = await fetch('/api/project/variables/from-excel', {
+      const res = await fetch('api/project/variables/from-excel', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),

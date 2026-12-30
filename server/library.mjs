@@ -141,16 +141,15 @@ export function scanLibrary(libraryDir = DEFAULT_LIBRARY_DIR) {
 export function resolveAssetFilePath(relSrc, deckDir, libraryDir = DEFAULT_LIBRARY_DIR) {
   if (!relSrc || relSrc.startsWith('data:')) return null;
   const norm = relSrc.replace(/^\//, '').replace(/\?.*$/, '');
-  if (norm.startsWith('library/')) {
-    const p = path.join(libraryDir, norm.slice('library/'.length));
-    return fs.existsSync(p) ? p : null;
-  }
-  if (norm.startsWith('assets/') || norm.startsWith('history/')) {
-    const p = path.join(deckDir, norm);
-    return fs.existsSync(p) ? p : null;
-  }
-  const direct = path.join(deckDir, norm);
-  return fs.existsSync(direct) ? direct : null;
+  const isLibrary = norm.startsWith('library/');
+  const root = isLibrary ? libraryDir : deckDir;
+  const rel = isLibrary ? norm.slice(8) : norm;
+  if (!rel || rel.split(/[\\/]/).some(p=>!p || p.startsWith('.'))) return null;
+  try {
+    const dir = fs.realpathSync(root);
+    const file = fs.realpathSync(path.resolve(dir,rel));
+    return file.startsWith(dir+path.sep) && fs.statSync(file).isFile() ? file : null;
+  } catch { return null; }
 }
 
 // 纯 JS 解析 PNG / JPEG 图片像素宽高（零依赖，用于 PPTX 非破坏性 srcRect 精确裁切）
@@ -181,3 +180,66 @@ export function getImageDimensions(buf) {
   }
   return { w: 1600, h: 900, ext: 'png' };
 }
+
+export function verifiedImageDimensions(buffer, ext) {
+  if (ext === '.png') {
+    if (buffer.length < 24 || !buffer.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) || buffer.toString('ascii', 12, 16) !== 'IHDR') return null;
+    const w = buffer.readUInt32BE(16);
+    const h = buffer.readUInt32BE(20);
+    return w > 0 && h > 0 ? { w, h } : null;
+  }
+  if (ext === '.jpg' || ext === '.jpeg') {
+    if (buffer.length < 4 || buffer[0] !== 0xff || buffer[1] !== 0xd8) return null;
+    let offset = 2;
+    while (offset + 3 < buffer.length) {
+      if (buffer[offset] !== 0xff) { offset += 1; continue; }
+      while (offset < buffer.length && buffer[offset] === 0xff) offset += 1;
+      const marker = buffer[offset++];
+      if (marker === 0x00 || marker === 0xd8 || marker === 0xd9 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue;
+      if (offset + 1 >= buffer.length) return null;
+      const segmentLength = buffer.readUInt16BE(offset);
+      if (segmentLength < 2 || offset + segmentLength > buffer.length) return null;
+      if ((marker >= 0xc0 && marker <= 0xcf) && ![0xc4, 0xc8, 0xcc].includes(marker)) {
+        if (segmentLength < 7) return null;
+        const h = buffer.readUInt16BE(offset + 3);
+        const w = buffer.readUInt16BE(offset + 5);
+        return w > 0 && h > 0 ? { w, h } : null;
+      }
+      offset += segmentLength;
+    }
+    return null;
+  }
+  if (ext === '.webp') {
+    if (buffer.length < 30 || buffer.toString('ascii', 0, 4) !== 'RIFF' || buffer.toString('ascii', 8, 12) !== 'WEBP') return null;
+    let offset = 12;
+    while (offset + 8 <= buffer.length) {
+      const chunk = buffer.toString('ascii', offset, offset + 4);
+      const size = buffer.readUInt32LE(offset + 4);
+      const data = offset + 8;
+      if (data + Math.min(size, 10) > buffer.length) return null;
+      if (chunk === 'VP8X' && size >= 10) {
+        const w = 1 + buffer.readUIntLE(data + 4, 3);
+        const h = 1 + buffer.readUIntLE(data + 7, 3);
+        return { w, h };
+      }
+      if (chunk === 'VP8 ' && size >= 10 && buffer[data + 3] === 0x9d && buffer[data + 4] === 0x01 && buffer[data + 5] === 0x2a) {
+        const w = buffer.readUInt16LE(data + 6) & 0x3fff;
+        const h = buffer.readUInt16LE(data + 8) & 0x3fff;
+        return w > 0 && h > 0 ? { w, h } : null;
+      }
+      if (chunk === 'VP8L' && size >= 5 && buffer[data] === 0x2f) {
+        const b1 = buffer[data + 1];
+        const b2 = buffer[data + 2];
+        const b3 = buffer[data + 3];
+        const b4 = buffer[data + 4];
+        return {
+          w: 1 + b1 + ((b2 & 0x3f) << 8),
+          h: 1 + ((b2 & 0xc0) >> 6) + (b3 << 2) + ((b4 & 0x3f) << 10),
+        };
+      }
+      offset = data + size + (size % 2);
+    }
+  }
+  return null;
+}
+

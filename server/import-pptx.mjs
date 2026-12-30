@@ -6,6 +6,7 @@
      * 通道 B（T_IMPORT 保真兼容页）：对非标异形页按原始归一化坐标完整保留图片与可编辑文字框，零信息丢失
    ========================================================================== */
 
+import { storeAsset } from './asset-store.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import JSZip from 'jszip';
@@ -287,9 +288,7 @@ export async function commitPptxImport(buf, selectedIndices, { deckDir, mode = '
     if (!f) return '';
     const mBuf = await f.async('nodebuffer');
     const ext = (path.extname(mediaPath).slice(1) || 'jpg').toLowerCase().replace('jpeg', 'jpg');
-    const outName = `imp_${stamp}_${mediaSeq++}.${ext}`;
-    fs.writeFileSync(path.join(assetsDir, outName), mBuf);
-    const rel = `assets/${outName}`;
+    const {src:rel}=storeAsset(deckDir,mBuf,'import.'+ext,{prefix:'imp'});
     mediaCache.set(mediaPath, rel);
     return rel;
   }

@@ -22,7 +22,11 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import JSZip from 'jszip';
 import { DEFAULT_LIBRARY_DIR, resolveAssetFilePath, getImageDimensions } from './library.mjs';
-import { resolveDeckTextVariables } from './deck-variables.mjs';
+import { verifyPptx } from './delivery-preflight.mjs';
+import { editorialMode, siteImage } from '../studio/src/editorial.mjs';
+import { englishFooter, englishSiteLayout } from '../studio/src/renderer.js';
+import { pictureSpread, additionalFooter } from '../studio/src/photo-layout.mjs';
+import { projectSlide } from '../studio/src/deck-model.mjs';
 
 const SW = 19007138; // 527.98 mm
 const SH = 10691813; // 296.99 mm
@@ -169,7 +173,7 @@ class NativeCanvasBuilder {
     return { rid, ...m };
   }
 
-  picComposited({ x, y, w, h, src, fit = 'cover', focal = null, bgHex = null, maskHex = null, masks = [], name = null }) {
+  picComposited({ x, y, w, h, src, fit = 'cover', focal = null, cssPosition = false, bgHex = null, maskHex = null, masks = [], name = null }) {
     const fp = this.mm.resolvePath(src);
     if (!fp) {
       this.pic({ x, y, w, h, src, fit, focal, name });
@@ -187,6 +191,18 @@ class NativeCanvasBuilder {
       maskHex: maskHex || this.t.mask || this.t.bg,
       masks,
     };
+    // CSS positions the visible crop within the excess image. The backdrop
+    // compositor measures the opposite offset in units of the visible crop.
+    if (cssPosition && fit === 'cover' && (focal?.zoom ?? 1) >= 1 &&
+        ((focal?.x ?? 50) !== 50 || (focal?.y ?? 50) !== 50)) {
+      const dims = getImageDimensions(fs.readFileSync(fp));
+      const zoom = Math.min(4, Number(focal.zoom ?? 1));
+      const ratio = (dims.w / dims.h) / (outW / outH);
+      const offset = (position, scale) =>
+        50 - (Math.max(0, Math.min(100, position ?? 50)) - 50) * (scale * zoom - 1);
+      spec.focal = { ...focal, x: offset(focal.x, Math.max(1, ratio)),
+        y: offset(focal.y, Math.max(1, 1 / ratio)) };
+    }
     const cacheKey = `comp:${JSON.stringify(spec)}`;
     const m = this._addCompositedMedia(cacheKey, spec);
     if (!m) {
@@ -253,6 +269,7 @@ class NativeCanvasBuilder {
     if (bindKey && this._slideData) {
       const lay = this._slideData._elLayout?.[`text:${bindKey}`];
       const st = this._slideData._elStyle?.[`text:${bindKey}`];
+      const fScale = Number(this._slideData._fontScale?.[bindKey] || 1);
       if (lay?.hidden) return;
       if (lay) {
         if (lay.dx) x += (Number(lay.dx) / 1920) * 100;
@@ -260,6 +277,9 @@ class NativeCanvasBuilder {
         if (lay.w > 20) w = (Number(lay.w) / 1920) * 100;
         if (lay.h > 14) h = Math.max(h, (Number(lay.h) / 1080) * 100);
         if (lay.rot) rot = Number(lay.rot);
+      }
+      if (st?.sizePt == null && Number.isFinite(fScale) && fScale > 0 && Math.abs(fScale - 1) >= 0.01) {
+        sizePt = Number((sizePt * fScale).toFixed(1));
       }
       if (st) {
         if (st.font) font = st.font;
@@ -288,6 +308,11 @@ class NativeCanvasBuilder {
     const pList = paras || String(text ?? '').split(/\r?\n/).map((line) => ({
       text: line, sizePt, bold, italic, underline, strike, color, alpha, font, align, lineSpcPct, letterSpc,
     }));
+    if (this.editorial && bindKey === 'heroSub' && pList.length === 1) {
+      const row = pList[0];
+      const pair = row.text?.match(/^(.*　　)([\u3400-\u9fff].*)$/);
+      if (pair) row.runs = [{ ...row, text:pair[1] }, { ...row, text:pair[2], sizePt:sizePt * 0.72, bold:false }];
+    }
     const parasXml = pList.map((p) => {
       const pAlign = p.align || align;
       const spc = p.lineSpcPct || lineSpcPct;
@@ -325,7 +350,7 @@ class NativeCanvasBuilder {
         const it = r.italic ? ' i="1"' : '';
         const u = r.underline ? ' u="sng"' : '';
         const st = r.strike ? ' strike="sngStrike"' : '';
-        let spVal = r.letterSpc ? Math.round(Number(r.letterSpc) * 75) : 0;
+        let spVal = r.letterSpc ? Math.round(Number(r.letterSpc) * (this.enPrimary ? 100 / 1.283 : 75)) : 0;
         // 字符级两端均匀分布（algn="dist"）：同时计算精确安全字距 spc（留 8% 余量永不折行），
         // 确保 PowerPoint 原生激活「分散对齐」的同时，WPS/Keynote/QuickLook 对纯英文也严格铺满整个文本框！
         if (pAlign === 'dist' && runs.length === 1 && !r.letterSpc) {
@@ -608,10 +633,11 @@ class NativeCanvasBuilder {
             <a:ln w="${Math.round(2.6 * 12700)}"><a:solidFill>${colorTag(clr, 100)}</a:solidFill></a:ln>
           </p:spPr>
         </p:sp>`);
-      if (ann.label) {
+      const annLbl = ann.label || ann.text || '';
+      if (annLbl) {
         this.text({
-          x: ann.x, y: Math.max(0.5, ann.y - 3.3), w: Math.max(11, Math.min(28, ann.label.length * 1.15 + 3)), h: 3.0,
-          text: ann.label, sizePt: 11.5, bold: true, color: 'FFFFFF', fill: clr, fillAlpha: 94, radius: true, align: 'ctr', padL: 45720, padT: 15000,
+          x: ann.x, y: Math.max(0.5, ann.y - 3.3), w: Math.max(11, Math.min(28, annLbl.length * 1.15 + 3)), h: 3.0,
+          text: annLbl, sizePt: 11.5, bold: true, color: 'FFFFFF', fill: clr, fillAlpha: 94, radius: true, align: 'ctr', padL: 45720, padT: 15000,
           name: `AnnotationLabel_${idx + 1}`,
         });
       }
@@ -623,7 +649,7 @@ class NativeCanvasBuilder {
         points: [[x1, y1], [x2, y2]],
         line: clr, linePt: 2.6, arrowEnd: true, name: `CalloutArrow_${idx + 1}`,
       });
-      const lbl = ann.label || '修改说明';
+      const lbl = ann.label || ann.text || '修改说明';
       const bw = Math.max(10, Math.min(28, lbl.length * 1.15 + 3.5));
       this.text({
         x: Math.max(0.5, Math.min(99 - bw, x1 - bw / 2)),
@@ -771,6 +797,19 @@ class NativeCanvasBuilder {
   }
 
   chromeHeader(titleZh, titleEn, wide = true) {
+    if (this.editorial) {
+      const heading={x:1.9,w:21.3,font:'Microsoft YaHei',align:'l',padL:0,padT:0,lineSpcPct:100};
+      this.text({...heading,y:4.05,h:3.8,text:titleZh,sizePt:17.5,bold:true,letterSpc:0.6,color:this.t.headerZh,name:'Title',bindKey:'titleZh'});
+      if (titleEn) this.text({...heading,y:8.45,h:2.65,text:titleEn,sizePt:11,letterSpc:1.35,color:this.t.textBody,name:'Subtitle',bindKey:'titleEn'});
+      return;
+    }
+    if (this.enPrimary) {
+      this.text({ x: 1.9, y: 4.5, w: 19.2, h: 3.5, text: titleZh, sizePt: 15.5, bold: true, font: 'Microsoft YaHei', color: this.t.headerZh, align: 'l', padL: 0, padT: 0, name: 'HeaderZh', bindKey: 'titleZh' });
+      if (titleEn) {
+        this.text({ x: 1.9, y: 8.3, w: 19.2, h: 2.2, text: String(titleEn), sizePt: 9.2, bold: false, font: 'Microsoft YaHei', color: this.t.headerEn, align: 'l', padL: 0, padT: 0, name: 'HeaderEn', bindKey: 'titleEn' });
+      }
+      return;
+    }
     const w = wide ? 15.8 : 11.4;
     this.text({ x: 1.9, y: 4.5, w, h: 3.5, text: titleZh, sizePt: 19.5, bold: true, font: 'Microsoft YaHei', color: this.t.headerZh, align: 'dist', padL: 0, padT: 0, name: 'HeaderZh', bindKey: 'titleZh' });
     if (titleEn) {
@@ -778,8 +817,16 @@ class NativeCanvasBuilder {
     }
   }
 
-  chromeFooter(footerEn) {
+  chromeFooter(footerEn, placement = {}) {
     if (!footerEn) return;
+    if (this.enPrimary) {
+      this.text({
+        ...englishFooter(footerEn), x:placement.x ?? 15, y:94.6, w:placement.w ?? 70, h:3,
+        font:'Microsoft YaHei', color:placement.color ?? this.t.textBody, align:'ctr',
+        lineSpcPct:100, padL:0, padT:0, name:'FooterEn'
+      });
+      return;
+    }
     this.text({ x: 29.2, y: 95.1, w: 41.6, h: 2.3, text: String(footerEn).toUpperCase(), sizePt: 8.6, bold: false, font: 'Microsoft YaHei', color: this.t.textSec, align: 'dist', padL: 0, padT: 0, name: 'FooterEn' });
   }
 
@@ -896,10 +943,21 @@ function renderSlideModel(sb, slide, deck, layoutRegistry) {
   const footer = deck.meta?.footerEn || '';
   const t = sb.t;
   sb._slideData = d;
+  sb.enPrimary = deck?.meta?.lang === 'en';
+  sb.editorial = editorialMode(deck);
   const resolveBgFocal = () => (d.useGlobalBgAdjust === false ? (d.bgFocal || {}) : (g.backdropFocal || d.bgFocal || {}));
   const focalSig = (f) => `${f?.x ?? 50},${f?.y ?? 50},${f?.zoom ?? 1},${f?.opacity ?? 100},${f?.saturate ?? 100},${f?.brightness ?? 100},${f?.contrast ?? 100}`;
 
-  switch (slide.type) {
+  const withFooter = sb.editorial && deck.meta.footerAll === true && !!footer;
+  const spread = sb.editorial && pictureSpread(slide.type,d,withFooter);
+  if (spread) {
+    const full = {x:0,y:0,w:100,h:100};
+    if (spread.image.fit==='contain') sb.rect({...full,fill:spread.background,name:'Drawing background'});
+    sb.pic({...spread.image,name:'Main image'});
+    if (spread.stops.length) sb.gradientMask({...full,angDeg:90,stops:spread.stops,name:'Caption shading'});
+    for (const rule of spread.rules) sb.rect({...rule,name:'Legend colour'});
+    for (const b of spread.fields) sb.text({...b,name:b.bindKey,font:'Microsoft YaHei',padL:0,padT:0});
+  } else switch (slide.type) {
     case 'T01': {
       const isPutian = g.theme === 'deep-teal-gold';
       const coverLayout = d.layout || 'classic';
@@ -943,10 +1001,10 @@ function renderSlideModel(sb, slide, deck, layoutRegistry) {
               ],
             });
           }
-          lb.rect({ x: 54.2, y: 46.6, w: 1.5, h: 0.32, fill: t.primary, name: 'CoverWingL1' });
-          lb.rect({ x: 51.9, y: 47.2, w: 3.8, h: 0.32, fill: t.primary, name: 'CoverWingL2' });
-          lb.rect({ x: 90.2, y: 46.6, w: 1.5, h: 0.32, fill: t.primary, name: 'CoverWingR1' });
-          lb.rect({ x: 90.2, y: 47.2, w: 4.2, h: 0.32, fill: t.primary, name: 'CoverWingR2' });
+          lb.rect({ x: sb.enPrimary ? 53.85 : 54.2, y: sb.enPrimary ? 45.15 : 46.6, w: 1.5, h: 0.32, fill: t.primary, name: 'CoverWingL1' });
+          lb.rect({ x: sb.enPrimary ? 51.55 : 51.9, y: sb.enPrimary ? 45.82 : 47.2, w: 3.8, h: 0.32, fill: t.primary, name: 'CoverWingL2' });
+          lb.rect({ x: sb.enPrimary ? 90.65 : 90.2, y: sb.enPrimary ? 45.15 : 46.6, w: 1.5, h: 0.32, fill: t.primary, name: 'CoverWingR1' });
+          lb.rect({ x: sb.enPrimary ? 90.65 : 90.2, y: sb.enPrimary ? 45.82 : 47.2, w: sb.enPrimary ? 3.8 : 4.2, h: 0.32, fill: t.primary, name: 'CoverWingR2' });
           lb.rect({ x: 4.5, y: 52.9, w: 91.4, h: 0.32, fill: t.primary, name: 'CoverGoldRule' });
           lb.chromeLogo(g, 76.8, 57.8, 15.5, 4.9, 'r');
         }
@@ -961,6 +1019,12 @@ function renderSlideModel(sb, slide, deck, layoutRegistry) {
         sb.text({ x: 4.5, y: 5.5, w: 52.0, h: 2.8, text: (d.subtitleEn || '').toUpperCase(), sizePt: 9.5, font: 'Microsoft YaHei', color: t.text, align: 'l', padL: 0, name: 'CoverSubtitleEn', bindKey: 'subtitleEn' });
         sb.text({ x: 4.5, y: 76.5, w: 68.0, h: 6.8, text: d.titleLine1, sizePt: 36, bold: true, font: 'Microsoft YaHei', color: t.primary, align: 'l', padL: 0, name: 'CoverTitleLine1', bindKey: 'titleLine1' });
         sb.text({ x: 4.5, y: 84.0, w: 68.0, h: 4.2, text: d.titleLine2, sizePt: 18, bold: false, font: 'Microsoft YaHei', color: t.text, align: 'l', padL: 0, name: 'CoverTitleLine2', bindKey: 'titleLine2' });
+      } else if (sb.enPrimary) {
+        // The entire title box sits between both wings on the master.
+        const entry = { x:56.7, w:32.6, font:'Microsoft YaHei', padL:0, padT:0, lineSpcPct:100, align:'ctr', bold:true };
+        sb.text({...entry,y:35.9,h:6.6,text:d.titleLine1,sizePt:35,letterSpc:2.8,color:t.text,name:'CoverTitleLine1',bindKey:'titleLine1'});
+        sb.text({...entry,y:43.15,h:4.8,text:d.titleLine2,sizePt:22,letterSpc:5.6,color:t.primary,name:'CoverTitleLine2',bindKey:'titleLine2'});
+        sb.text({...entry,y:48.9,h:2.7,text:d.subtitleEn,sizePt:11,letterSpc:2.6,color:t.textSec,bold:false,name:'CoverSubtitleEn',bindKey:'subtitleEn'});
       } else {
         sb.text({ x: 57.6, y: 39.8, w: 30.3, h: 4.8, text: d.titleLine1, sizePt: 26, bold: true, font: 'Microsoft YaHei', color: t.primary, align: 'dist', padL: 0, padT: 0, name: 'CoverTitleLine1', bindKey: 'titleLine1' });
         sb.text({ x: 57.6, y: 44.8, w: 30.3, h: 4.6, text: d.titleLine2, sizePt: 24.5, bold: false, font: 'Microsoft YaHei', color: t.primary, align: 'dist', padL: 0, padT: 0, name: 'CoverTitleLine2', bindKey: 'titleLine2' });
@@ -983,19 +1047,19 @@ function renderSlideModel(sb, slide, deck, layoutRegistry) {
       });
       sb.layoutIdx = lay.idx;
 
-      sb.text({ x: 45.5, y: 32.5, w: 9.0, h: 4.5, text: d.titleZh || '目录', sizePt: 27, bold: true, font: 'Microsoft YaHei', color: t.primary, align: 'dist', padL: 0, bindKey: 'titleZh' });
-      sb.text({ x: 45.5, y: 37.5, w: 9.0, h: 2.5, text: (d.titleEn || 'CONTENT').toUpperCase(), sizePt: 13.5, bold: false, font: 'Microsoft YaHei', color: t.textSec, align: 'dist', padL: 0, bindKey: 'titleEn' });
+      sb.text({ x: sb.enPrimary ? 25.0 : 45.5, y: sb.editorial ? 28.5 : 32.5, w: sb.enPrimary ? 50.0 : 9.0, h: sb.editorial ? 5.5 : 4.5, text: d.titleZh || '目录', sizePt: 27, bold: true, font: 'Microsoft YaHei', color: t.primary, align: sb.enPrimary ? 'ctr' : 'dist', padL: 0, bindKey: 'titleZh' });
+      sb.text({ x: sb.enPrimary ? 25.0 : 45.5, y: sb.editorial ? 34.8 : 37.5, w: sb.enPrimary ? 50.0 : 9.0, h: 2.5, text: sb.enPrimary ? (d.titleEn || '') : (d.titleEn || 'CONTENT').toUpperCase(), sizePt: sb.enPrimary ? 12.0 : 13.5, bold: false, font: 'Microsoft YaHei', color: t.textSec, align: sb.enPrimary ? 'ctr' : 'dist', padL: 0, bindKey: 'titleEn' });
       const items = d.items || [];
       const n = Math.max(1, items.length);
       const areaW = 78, startX = 11, colW = areaW / n;
       items.forEach((it, idx) => {
         const cx = startX + idx * colW;
         const midX = cx + colW / 2;
-        const nameW = Math.min(colW * 0.56, 10.6);
-        const enW = Math.min(colW * 0.72, 16.0);
+        const nameW = sb.enPrimary ? Math.min(colW * 0.92, 34.0) : Math.min(colW * 0.65, 14.0);
+        const enW = sb.enPrimary ? Math.min(colW * 0.92, 34.0) : Math.min(colW * 0.78, 17.5);
         sb.text({ x: cx, y: 48.0, w: colW, h: 3.7, text: it.num, sizePt: 20, bold: true, font: 'Microsoft YaHei', color: t.primary, align: 'ctr', bindKey: `items.${idx}.num` });
-        sb.text({ x: midX - nameW / 2, y: 52.8, w: nameW, h: 3.4, text: it.name, sizePt: 16, bold: false, font: 'Microsoft YaHei', color: t.primary, align: 'dist', padL: 0, bindKey: `items.${idx}.name` });
-        sb.text({ x: midX - enW / 2, y: 56.6, w: enW, h: 2.4, text: (it.en || '').toUpperCase(), sizePt: 9.6, bold: false, font: 'Microsoft YaHei', color: t.textSec, align: 'dist', padL: 0, bindKey: `items.${idx}.en` });
+        sb.text({ x: midX - nameW / 2, y: 52.8, w: nameW, h: 3.6, text: it.name, sizePt: sb.enPrimary ? 17 : 16, bold: sb.enPrimary, font: 'Microsoft YaHei', color: t.primary, align: sb.enPrimary ? 'ctr' : 'dist', padL: 0, bindKey: `items.${idx}.name` });
+        sb.text({ x: midX - enW / 2, y: 56.8, w: enW, h: 2.6, text: sb.enPrimary ? (it.en || '') : (it.en || '').toUpperCase(), sizePt: sb.enPrimary ? 11.0 : 9.6, bold: false, font: 'Microsoft YaHei', color: t.textSec, align: sb.enPrimary ? 'ctr' : 'dist', padL: 0, bindKey: `items.${idx}.en` });
       });
       sb.chromeFooter(footer);
       break;
@@ -1015,10 +1079,10 @@ function renderSlideModel(sb, slide, deck, layoutRegistry) {
       });
       sb.layoutIdx = lay.idx;
 
-      sb.text({ x: 48.1, y: 34.8, w: 3.8, h: 4.0, text: d.badge || '壹', sizePt: 20, bold: true, font: 'Microsoft YaHei', color: t.primary, align: 'ctr', fill: t.secondary, fillAlpha: 50, radius: true, bindKey: 'badge' });
-      sb.text({ x: 39.7, y: 44.4, w: 20.6, h: 4.0, text: d.titleZh || '', sizePt: 20, bold: true, font: 'Microsoft YaHei', color: t.primary, align: 'dist', padL: 0, bindKey: 'titleZh' });
+      sb.text({ x: sb.editorial ? 47.3 : 48.1, y: 34.8, w: sb.editorial ? 5.4 : 3.8, h: 4.0, text: d.badge || '壹', sizePt: 20, bold: true, font: 'Microsoft YaHei', color: t.primary, align: 'ctr', fill: t.secondary, fillAlpha: 50, radius: true, bindKey: 'badge' });
+      sb.text({ x: sb.enPrimary ? 15.0 : 39.7, y: sb.editorial ? 43.5 : 44.4, w: sb.enPrimary ? 70.0 : 20.6, h: sb.editorial ? 5 : 4.4, text: d.titleZh || '', sizePt: sb.enPrimary ? 22 : 20, bold: true, font: 'Microsoft YaHei', color: t.primary, align: sb.enPrimary ? 'ctr' : 'dist', padL: 0, bindKey: 'titleZh' });
       sb.rect({ x: 29.4, y: 50.0, w: 41.1, h: 0.14, fill: t.secondary });
-      sb.text({ x: 32.0, y: 51.3, w: 36.0, h: 2.5, text: (d.subtitleEn || '').toUpperCase(), sizePt: 9.8, bold: false, font: 'Microsoft YaHei', color: t.textBody, align: 'dist', padL: 0, bindKey: 'subtitleEn' });
+      sb.text({ x: sb.enPrimary ? 15.0 : 32.0, y: 51.3, w: sb.enPrimary ? 70.0 : 36.0, h: sb.editorial ? 3 : 2.8, text: sb.enPrimary ? (d.subtitleEn || '') : (d.subtitleEn || '').toUpperCase(), sizePt: sb.enPrimary ? 11.5 : 9.8, bold: false, font: 'Microsoft YaHei', color: t.textBody, align: sb.enPrimary ? 'ctr' : 'dist', padL: 0, bindKey: 'subtitleEn' });
       sb.chromeFooter(footer);
       break;
     }
@@ -1028,7 +1092,7 @@ function renderSlideModel(sb, slide, deck, layoutRegistry) {
       const bgF = resolveBgFocal();
       const lay = layoutRegistry.ensure(`t04-banner:${bgSrc}|${focalSig(bgF)}`, '二级分区横幅母版', (lb) => {
         lb.picComposited({
-          x: 0, y: 0, w: 100, h: 61.7, src: bgSrc, focal: bgF, bgHex: t.bg, maskHex: t.mask, name: 'SubDividerBanner',
+          x: 0, y: 0, w: 100, h: 61.7, src: bgSrc, focal: bgF, bgHex: t.bg, maskHex: t.mask, name: 'SubDividerBanner', cssPosition: sb.enPrimary,
           masks: [
             { x: 0, y: 0, w: 100, h: 53.5, angDeg: 90, stops: [{ pos: 0, alpha: 100 }, { pos: 100, alpha: 0 }] },
             { x: 0, y: 46.8, w: 100, h: 53.2, angDeg: 270, stops: [{ pos: 0, alpha: 100 }, { pos: 100, alpha: 0 }] },
@@ -1037,9 +1101,9 @@ function renderSlideModel(sb, slide, deck, layoutRegistry) {
       });
       sb.layoutIdx = lay.idx;
 
-      sb.text({ x: 39.7, y: 69.8, w: 20.6, h: 4.2, text: d.titleZh || '', sizePt: 20, bold: true, font: 'Microsoft YaHei', color: t.primary, align: 'dist', padL: 0, bindKey: 'titleZh' });
-      sb.rect({ x: 29.4, y: 75.6, w: 41.1, h: 0.14, fill: t.secondary });
-      sb.text({ x: 32.0, y: 76.9, w: 36.0, h: 2.5, text: (d.subtitleEn || '').toUpperCase(), sizePt: 9.8, bold: false, font: 'Microsoft YaHei', color: t.textBody, align: 'dist', padL: 0, bindKey: 'subtitleEn' });
+      sb.text({ x: sb.enPrimary ? 12.0 : 39.7, y: sb.editorial ? 68.2 : 69.8, w: sb.enPrimary ? 76.0 : 20.6, h: sb.editorial ? 5.1 : 4.4, text: d.titleZh || '', sizePt: sb.enPrimary ? 22 : 20, bold: true, font: 'Microsoft YaHei', color: t.primary, align: sb.enPrimary ? 'ctr' : 'dist', padL: 0, bindKey: 'titleZh' });
+      sb.rect({ x: 29.4, y: sb.editorial ? 74.3 : 75.6, w: 41.1, h: 0.14, fill: t.secondary });
+      sb.text({ x: sb.enPrimary ? 15.0 : 32.0, y: sb.editorial ? 75.45 : 76.9, w: sb.enPrimary ? 70.0 : 36.0, h: sb.editorial ? 3 : 2.8, text: sb.enPrimary ? (d.subtitleEn || '') : (d.subtitleEn || '').toUpperCase(), sizePt: sb.enPrimary ? 11.5 : 9.8, bold: false, font: 'Microsoft YaHei', color: t.textBody, align: sb.enPrimary ? 'ctr' : 'dist', padL: 0, bindKey: 'subtitleEn' });
       sb.chromeFooter(footer);
       break;
     }
@@ -1115,11 +1179,11 @@ function renderSlideModel(sb, slide, deck, layoutRegistry) {
         ],
       });
       sb.chromeHeader(d.titleZh || '景观理念', d.titleEn || 'PROJECT INTERPRETATION', true);
-      sb.text({ x: 27.9, y: 53.8, w: 44.2, h: 8.5, valign: 't', text: d.heroTitle || '', sizePt: 80, bold: true, font: 'Microsoft YaHei', color: t.primary, align: 'dist', padL: 0, padT: 0, name: 'ConceptHeroTitle', bindKey: 'heroTitle' });
-      sb.text({ x: 19.2, y: 68.6, w: 61.5, h: 4.8, valign: 't', text: d.heroSub || '', sizePt: 24, bold: true, font: 'Microsoft YaHei', color: t.text, align: 'dist', padL: 0, padT: 0, name: 'ConceptHeroSub', bindKey: 'heroSub' });
+      sb.text({ x: sb.enPrimary ? 10.0 : 27.9, y: 53.8, w: sb.enPrimary ? 80.0 : 44.2, h: 8.5, valign: 't', text: d.heroTitle || '', sizePt: sb.enPrimary ? 54 : 80, bold: true, font: 'Microsoft YaHei', color: t.primary, align: sb.enPrimary ? 'ctr' : 'dist', padL: 0, padT: 0, name: 'ConceptHeroTitle', bindKey: 'heroTitle' });
+      sb.text({ x: sb.enPrimary ? 10.0 : 19.2, y: 68.6, w: sb.enPrimary ? 80.0 : 61.5, h: 4.8, valign: 't', text: d.heroSub || '', sizePt: sb.enPrimary ? 19 : 24, bold: true, font: 'Microsoft YaHei', color: t.text, align: sb.enPrimary ? 'ctr' : 'dist', padL: 0, padT: 0, name: 'ConceptHeroSub', bindKey: 'heroSub' });
       sb.rect({ x: 9.9, y: 74.2, w: 35.3, h: 0.14, fill: t.textSec });
       sb.rect({ x: 54.9, y: 74.2, w: 35.3, h: 0.14, fill: t.textSec });
-      sb.text({ x: 31.0, y: 77.5, w: 38.0, h: 6.5, valign: 't', text: d.heroEn || '', sizePt: 10, font: 'Microsoft YaHei', color: t.textMuted, align: 'ctr', padL: 0, padT: 0, name: 'ConceptHeroEn', bindKey: 'heroEn' });
+      sb.text({ x: sb.editorial ? 16 : 31.0, y: 77.5, w: sb.editorial ? 68 : 38.0, h: sb.editorial ? 11 : 6.5, valign: 't', text: d.heroEn || '', sizePt: 10, font: 'Microsoft YaHei', color: t.textMuted, align: 'ctr', padL: 0, padT: 0, name: 'ConceptHeroEn', bindKey: 'heroEn' });
       sb.chromeFooter(footer);
       break;
     }
@@ -1205,7 +1269,15 @@ function renderSlideModel(sb, slide, deck, layoutRegistry) {
         (d.pins || []).forEach((pin, idx) => {
           const ly = 19.6 + idx * rowStep;
           sb.text({ x: 3.0, y: ly + 0.3, w: 1.55, h: 2.7, text: String(pin.num ?? idx + 1), sizePt: 11.5, bold: true, font: 'Microsoft YaHei', color: lgColor, align: 'ctr', fill: lgFill, fillAlpha: isLightPin ? 100 : 88, line: lgBd, linePt: 0.9, radius: true, padL: 0, padT: 0 });
-          sb.text({ x: 5.1, y: ly, w: 22.8, h: hasTwoLine ? 5.4 : 3.0, valign: hasTwoLine ? 't' : 'ctr', text: pin.label || '', sizePt: hasTwoLine ? 11.5 : 13, font: 'Microsoft YaHei', color: t.textBody, align: 'l', lineSpcPct: 128, padL: 0, padT: 0 });
+          if (sb.enPrimary && hasTwoLine) {
+            const paras = String(pin.label || '').split(/\r?\n/).map((text, line) => ({
+              text, sizePt:line ? 10.5 : 12.5, bold:!line, color:line ? t.textBody : t.text
+            }));
+            sb.text({ x:5.1, y:ly, w:22.8, h:5.4, paras, valign:'t', font:'Microsoft YaHei',
+              align:'l', lineSpcPct:110, padL:0, padT:0, bindKey:`pins.${idx}.label` });
+          } else {
+            sb.text({ x: 5.1, y: ly, w: 22.8, h: hasTwoLine ? 5.4 : 3.0, valign: hasTwoLine ? 't' : 'ctr', text: pin.label || '', sizePt: hasTwoLine ? 11.5 : 13, font: 'Microsoft YaHei', color: t.textBody, align: 'l', lineSpcPct: 128, padL: 0, padT: 0 });
+          }
           const px = planX + (pin.x / 100) * planW - 1.05;
           const py = pin.y - 1.85;
           sb.text({ x: px, y: py, w: 2.1, h: 3.7, text: String(pin.num ?? idx + 1), sizePt: 14.5, bold: true, font: 'Microsoft YaHei', color: pinColor, align: 'ctr', fill: pinFill, line: pinBd, linePt: 1.6, radius: true, padL: 0, padT: 0, name: `PinBadge_${pin.num ?? idx + 1}` });
@@ -1216,6 +1288,9 @@ function renderSlideModel(sb, slide, deck, layoutRegistry) {
           const ly = 19.8 + idx * 4.2;
           if (lg.kind === 'zone') {
             sb.rect({ x: 3.0, y: ly + 0.3, w: 2.8, h: 1.5, fill: lg.color, fillAlpha: lg.fillAlpha ?? 45, line: lg.color, linePt: 1.2 });
+          } else if (lg.kind === 'elevation') {
+            sb.customVector({ x: 3.0, y: ly + 0.2, w: 1.2, h: 1.4, points: [[50, 100], [0, 0], [100, 0]], closed: true, fill: lg.color, fillAlpha: 95, line: lg.color, linePt: 1.0 });
+            sb.customVector({ x: 3.0, y: ly + 0.2, w: 2.8, h: 0.4, points: [[0, 0], [100, 0]], line: lg.color, linePt: 1.4 });
           } else if (lg.kind === 'dot') {
             sb.dotMarker({ x: 3.0, y: ly + 0.3, w: 2.8, h: 1.5, pt: [50, 50], color: lg.color, radiusPx: 7 });
           } else {
@@ -1253,7 +1328,46 @@ function renderSlideModel(sb, slide, deck, layoutRegistry) {
           }
           const st = resolveVectorStyle(v, d.legendLines);
           if (!st) return;
-          if (st.kind === 'dot' && v.points?.[0]) {
+          if (st.kind === 'elevation' && v.points?.[0]) {
+            const [pxPct, pyPct] = v.points[0];
+            const ax = planX + (pxPct / 100) * planW;
+            const ay = pyPct;
+            const triW = 0.95;
+            const triH = 1.25;
+            sb.customVector({
+              x: ax - triW / 2, y: ay - triH, w: triW, h: triH,
+              points: [[50, 100], [0, 0], [100, 0]],
+              closed: true,
+              fill: st.color,
+              fillAlpha: 96,
+              line: '101218',
+              linePt: 0.75,
+              name: `ElevationMark_${vi + 1}`,
+            });
+            sb.customVector({
+              x: ax - triW / 2, y: ay - triH, w: 4.8, h: 0.2,
+              points: [[0, 0], [100, 0]],
+              line: st.color,
+              linePt: 1.2,
+            });
+            sb.text({
+              x: ax + 0.55, y: ay - triH - 1.9, w: 4.5, h: 1.85,
+              text: String(v.label || '±0.00'),
+              sizePt: 9.5,
+              bold: true,
+              font: 'Microsoft YaHei',
+              color: 'FFFFFF',
+              align: 'ctr',
+              fill: '101218',
+              fillAlpha: 84,
+              line: st.color,
+              linePt: 0.85,
+              radius: true,
+              padL: 0,
+              padT: 0,
+              name: `ElevationLabel_${vi + 1}`,
+            });
+          } else if (st.kind === 'dot' && v.points?.[0]) {
             sb.dotMarker({ x: planX, y: 0, w: planW, h: 100, pt: v.points[0], color: st.color, radiusPx: 11, name: `AnalysisDot_${vi + 1}` });
           } else {
             sb.customVector({
@@ -1317,8 +1431,15 @@ function renderSlideModel(sb, slide, deck, layoutRegistry) {
       (d.items || []).slice(0, count).forEach((it, idx) => {
         const b = boxes[idx];
         if (!b || !it?.img) return;
-        sb.pic({ x: b.x, y: b.y, w: b.w, h: b.h, src: it.img, focal: it.focal });
-        if (it.label && String(it.label).trim()) {
+        const contain = sb.editorial && it.fit === 'contain';
+        if (contain) sb.rect({ ...b, fill: '040404', name: 'ImageMat' });
+        const captionH = contain && String(it.label || '').trim() ? 36 / 10.8 : 0;
+        sb.pic({ ...b, h:b.h - captionH, src: it.img, focal: it.focal, fit: contain ? 'contain' : 'cover' });
+        if (captionH) {
+          sb.text({ x:b.x + 0.94, y:b.y + b.h - captionH, w:b.w - 1.88, h:captionH,
+            text:it.label, sizePt:11, font:'Microsoft YaHei', letterSpc:0.7, color:'E1CFAB',
+            padL:0, padT:0, lineSpcPct:100, bindKey:`items.${idx}.label`, name:`DrawingCaption_${idx+1}` });
+        } else if (it.label && String(it.label).trim()) {
           sb.text({ x: b.x, y: b.y + b.h - 2.7, w: b.w, h: 2.7, text: it.label, sizePt: 12, bold: true, color: 'FFFFFF', fill: '000000', fillAlpha: 52, align: 'l' });
         }
       });
@@ -1399,20 +1520,20 @@ function renderSlideModel(sb, slide, deck, layoutRegistry) {
       });
       sb.layoutIdx = lay.idx;
 
-      const enText = (d.titleEn || 'HOPE YOU LIKE IT').toUpperCase();
+      const enText = sb.enPrimary ? (d.titleEn || '') : (d.titleEn || 'HOPE YOU LIKE IT').toUpperCase();
       const isLongEn = enText.length > 20;
-      sb.text({ x: 39.5, y: 44.5, w: 21.0, h: 5.4, text: d.titleZh || '感谢聆听', sizePt: 28, bold: true, font: 'Microsoft YaHei', color: t.endingZh, align: 'dist', padL: 0, bindKey: 'titleZh' });
+      sb.text({ x: sb.enPrimary ? 20.0 : 39.5, y: sb.editorial ? 43.4 : 44.5, w: sb.enPrimary ? 60.0 : 21.0, h: sb.editorial ? 6.7 : 5.4, text: d.titleZh || '感谢聆听', sizePt: sb.enPrimary ? 34 : 28, bold: true, font: 'Microsoft YaHei', color: t.endingZh, align: sb.enPrimary ? 'ctr' : 'dist', padL: 0, bindKey: 'titleZh' });
       sb.text({
-        x: isLongEn ? 26.0 : 39.5,
-        y: 51.0,
-        w: isLongEn ? 48.0 : 21.0,
+        x: sb.enPrimary ? 20.0 : (isLongEn ? 26.0 : 39.5),
+        y: sb.editorial ? 51.1 : 51.0,
+        w: sb.enPrimary ? 60.0 : (isLongEn ? 48.0 : 21.0),
         h: 3.0,
         text: enText,
-        sizePt: isLongEn ? 10.2 : 13.5,
+        sizePt: sb.enPrimary ? 13.0 : (isLongEn ? 10.2 : 13.5),
         bold: false,
         font: 'Microsoft YaHei',
         color: t.endingEn,
-        align: 'dist',
+        align: sb.enPrimary ? 'ctr' : 'dist',
         padL: 0,
         bindKey: 'titleEn',
       });
@@ -1422,6 +1543,17 @@ function renderSlideModel(sb, slide, deck, layoutRegistry) {
 
     case 'T14': {
       sb.chromeHeader(d.titleZh || '区位与基地解读', d.titleEn || 'SITE & CONTEXT ANALYSIS', true);
+      const fields = sb.enPrimary && englishSiteLayout(d);
+      if (fields) {
+        sb.pic({...siteImage,src:d.mapImg || g.masterplanImg,focal:d.mapFocal,imgKey:'mapImg'});
+        for (const b of fields) {
+          if (b.rule) sb.rect({...b,fill:t.primary,fillAlpha:b.alpha});
+          else sb.text({...b,name:b.bindKey||'Index',font:'Microsoft YaHei',color:t[b.tone],
+            lineSpcPct:b.bindKey?.endsWith('.bd') ? 104 : 100,padL:0,padT:0});
+        }
+        sb.chromeFooter(footer);
+        break;
+      }
       sb.pic({ x: 2.0, y: 13.5, w: 58.6, h: 72.5, src: d.mapImg || g.masterplanImg, focal: d.mapFocal });
       sb.rect({ x: 2.0, y: 87.2, w: 58.6, h: 0.1, fill: t.textMuted, fillAlpha: 40 });
       sb.text({ x: 2.0, y: 87.8, w: 5.8, h: 3.4, text: 'FIG.01', sizePt: 10, bold: true, font: '汉仪瑞意宋X 45W', color: t.primary });
@@ -1456,11 +1588,11 @@ function renderSlideModel(sb, slide, deck, layoutRegistry) {
         });
         sb.rect({ x: 63.2, y: 44.6, w: 34.8, h: 0.1, fill: t.textMuted, fillAlpha: 40 });
         (d.points || []).slice(0, 3).forEach((p, i) => {
-          const py = 46.8 + i * 15.0;
-          if (i > 0) sb.rect({ x: 63.2, y: py - 1.2, w: 34.8, h: 0.1, fill: t.textMuted, fillAlpha: 35 });
-          sb.text({ x: 63.2, y: py, w: 4.5, h: 5.0, text: String(i + 1).padStart(2, '0'), sizePt: 21, font: '汉仪瑞意宋X 45W', color: t.primary });
-          sb.text({ x: 68.2, y: py, w: 29.8, h: 3.6, text: p.hd || '', sizePt: 14, bold: true, color: t.text });
-          sb.text({ x: 68.2, y: py + 3.8, w: 29.8, h: 9.2, text: p.bd || '', sizePt: 11, color: t.textBody, valign: 't' });
+          const py = 45.8 + i * 13.8;
+          if (i > 0) sb.rect({ x: 63.2, y: py - 1.0, w: 34.8, h: 0.1, fill: t.textMuted, fillAlpha: 35 });
+          sb.text({ x: 63.2, y: py, w: 4.5, h: 4.6, text: String(i + 1).padStart(2, '0'), sizePt: 20, font: '汉仪瑞意宋X 45W', color: t.primary });
+          sb.text({ x: 68.2, y: py, w: 29.8, h: 3.4, text: p.hd || '', sizePt: 13, bold: true, color: t.text });
+          sb.text({ x: 68.2, y: py + 3.5, w: 29.8, h: 9.2, text: p.bd || '', sizePt: 9.8, color: t.textBody, valign: 't' });
         });
       }
       sb.chromeFooter(footer);
@@ -1530,9 +1662,12 @@ function renderSlideModel(sb, slide, deck, layoutRegistry) {
     }
   }
 
-  // 叠加自由新增文本框 / 自由图片图层（100% 原生 PPT 对象导出）
+  const extra = withFooter && additionalFooter(slide.type,spread);
+  if (extra) sb.chromeFooter(footer,extra);
+
+  // 叠加自由新增文本框 / 自由图片 / 原生矢量形状图层（100% 原生 PPT 对象导出）
   (d.freeItems || []).forEach((fi, idx) => {
-    if (!fi) return;
+    if (!fi || fi.hidden) return;
     if (fi.kind === 'image' && fi.src) {
       sb.pic({
         x: fi.x ?? 35, y: fi.y ?? 25, w: fi.w ?? 26, h: fi.h ?? 34,
@@ -1541,10 +1676,64 @@ function renderSlideModel(sb, slide, deck, layoutRegistry) {
         border: !!fi.style?.border, borderColor: fi.style?.borderColor || 'F9D177',
         name: `FreeImage_${idx + 1}`,
       });
+    } else if (fi.kind === 'shape') {
+      const st = fi.style || {};
+      const stype = fi.shapeType || 'rect';
+      const fillClr = hexClean(st.fill || '#A855F7');
+      const fillAlpha = Math.max(0, Math.min(100, Number(st.fillAlpha ?? 22)));
+      const strokeClr = hexClean(st.stroke || '#F9D177');
+      const strokePt = Math.max(0, Number(st.strokeWidth ?? 2.5));
+      let x = fi.x ?? 36, y = fi.y ?? 34, w = fi.w ?? 18, h = fi.h ?? 16;
+      // Studio's 100 × 100 SVG draws a rectangle at 2..98 or a circle at 3..97.
+      // Match that inset exactly once, including older English plan annotations.
+      if ((sb.editorial || (sb.enPrimary && ['T09', 'T14'].includes(slide.type))) &&
+          ['rect','ellipse','roundRect'].includes(stype)) {
+        const inset = stype === 'ellipse' ? 0.03 : 0.02;
+        x += inset*w; y += inset*h; w *= 1-2*inset; h *= 1-2*inset;
+      }
+      const rot = fi.rot || 0;
+      if (stype === 'line' || stype === 'arrow' || stype === 'biArrow') {
+        const id = sb._id();
+        const rotAttr = rot ? ` rot="${Math.round(rot * 60000)}"` : '';
+        const dashTag = st.dash === 'dash' ? '<a:prstDash val="dash"/>' : (st.dash === 'dot' ? '<a:prstDash val="sysDot"/>' : '');
+        const headTag = stype === 'biArrow' ? '<a:headEnd type="triangle" w="med" len="med"/>' : '';
+        const tailTag = (stype === 'arrow' || stype === 'biArrow') ? '<a:tailEnd type="triangle" w="med" len="med"/>' : '';
+        sb.shapes.push(`
+          <p:cxnSp>
+            <p:nvCxnSpPr><p:cNvPr id="${id}" name="FreeLine_${idx + 1}"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr>
+            <p:spPr>
+              <a:xfrm${rotAttr}><a:off x="${pxX(x)}" y="${pxY(y + h / 2)}"/><a:ext cx="${pxX(w)}" cy="0"/></a:xfrm>
+              <a:prstGeom prst="line"><a:avLst/></a:prstGeom>
+              <a:ln w="${Math.round(Math.max(1.5, strokePt) * 12700)}"><a:solidFill>${colorTag(strokeClr, 100)}</a:solidFill>${dashTag}${headTag}${tailTag}</a:ln>
+            </p:spPr>
+          </p:cxnSp>`);
+      } else {
+        const id = sb._id();
+        const prst = stype === 'ellipse' ? 'ellipse' : (stype === 'roundRect' ? 'roundRect' : 'rect');
+        const rotAttr = rot ? ` rot="${Math.round(rot * 60000)}"` : '';
+        const fillXml = fillAlpha > 0 ? `<a:solidFill>${colorTag(fillClr, fillAlpha)}</a:solidFill>` : '<a:noFill/>';
+        const dashTag = st.dash === 'dash' ? '<a:prstDash val="dash"/>' : (st.dash === 'dot' ? '<a:prstDash val="sysDot"/>' : '');
+        const lnXml = strokePt > 0 ? `<a:ln w="${Math.round(strokePt * 12700)}"><a:solidFill>${colorTag(strokeClr, 100)}</a:solidFill>${dashTag}</a:ln>` : '<a:ln><a:noFill/></a:ln>';
+        const lbl = fi.label ? esc(fi.label) : '';
+        const lblClr = hexClean(st.labelColor || '#FFFFFF');
+        const lblSz = Math.round(Number(st.labelSize || 16) * 100);
+        const txXml = lbl
+          ? `<p:txBody><a:bodyPr anchor="ctr" wrap="square"/><a:lstStyle/><a:p><a:pPr algn="ctr"/><a:r><a:rPr lang="zh-CN" sz="${lblSz}" b="1"><a:solidFill>${colorTag(lblClr, 100)}</a:solidFill><a:latin typeface="Microsoft YaHei"/><a:ea typeface="Microsoft YaHei"/></a:rPr><a:t>${lbl}</a:t></a:r></a:p></p:txBody>`
+          : '';
+        sb.shapes.push(`
+          <p:sp>
+            <p:nvSpPr><p:cNvPr id="${id}" name="FreeShape_${idx + 1}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+            <p:spPr>
+              <a:xfrm${rotAttr}><a:off x="${pxX(x)}" y="${pxY(y)}"/><a:ext cx="${pxX(w)}" cy="${pxY(h)}"/></a:xfrm>
+              <a:prstGeom prst="${prst}"><a:avLst/></a:prstGeom>
+              ${fillXml}${lnXml}
+            </p:spPr>${txXml}
+          </p:sp>`);
+      }
     } else if (fi.kind === 'text') {
       const st = fi.style || {};
       sb.text({
-        x: fi.x ?? 34, y: fi.y ?? 42, w: fi.w ?? 32, h: Math.max(fi.h ?? 9, 4.2),
+        x: fi.x ?? 34, y: fi.y ?? 42, w: fi.w ?? 32, h: sb.editorial ? (fi.h ?? 9) : Math.max(fi.h ?? 9, 4.2),
         text: st.uppercase ? String(fi.text || '').toUpperCase() : (fi.text || ''),
         sizePt: st.sizePt ?? 22,
         bold: st.bold ?? true,
@@ -1555,13 +1744,13 @@ function renderSlideModel(sb, slide, deck, layoutRegistry) {
         alpha: st.opacity ?? 100,
         font: st.font || 'Microsoft YaHei',
         align: st.align || 'l',
-        valign: 't',
-        lineSpcPct: Math.round((st.lineHeight ?? 1.4) * 100),
+        valign: sb.editorial ? 'ctr' : 't',
+        lineSpcPct: sb.editorial ? 100 : Math.round((st.lineHeight ?? 1.4) * 100),
         letterSpc: st.letterSpc ?? 0,
         fill: st.bgColor || null,
         rot: fi.rot || 0,
-        padL: 90000,
-        padT: 42000,
+        padL: sb.editorial ? 0 : 90000,
+        padT: sb.editorial ? 0 : 42000,
         name: `FreeText_${idx + 1}`,
       });
     }
@@ -1741,22 +1930,10 @@ export async function exportNativePptx(deck, { deckDir, libraryDir = DEFAULT_LIB
     }
   };
 
-  const resolveStringsForDeck = (obj) => {
-    if (typeof obj === 'string') return resolveDeckTextVariables(obj, deck);
-    if (Array.isArray(obj)) return obj.map(resolveStringsForDeck);
-    if (obj && typeof obj === 'object') {
-      const out = {};
-      for (const [k, v] of Object.entries(obj)) out[k] = resolveStringsForDeck(v);
-      return out;
-    }
-    return obj;
-  };
-  const resolvedDeck = (Array.isArray(deck.variables) && deck.variables.length)
-    ? { ...deck, slides: (deck.slides || []).map((s) => ({ ...s, data: resolveStringsForDeck(s.data || {}), speakerNotes: resolveDeckTextVariables(s.speakerNotes || '', deck) })) }
-    : deck;
-
+  const resolvedDeck = { ...deck, slides: (deck.slides || []).map(slide => projectSlide(slide,deck)) };
   const layoutRegistry = new LayoutRegistry(theme, mediaManager);
   const visibleSlides = (resolvedDeck.slides || []).filter((s) => !s.hidden);
+  if (!visibleSlides.length) throw new Error("没有可交付的可见页");
   const slideResults = visibleSlides.map((slide) => {
     const sb = new NativeCanvasBuilder(theme, mediaManager, { isLayout: false, layoutIdx: 1 });
     renderSlideModel(sb, slide, resolvedDeck, layoutRegistry);
@@ -1845,7 +2022,7 @@ export async function exportNativePptx(deck, { deckDir, libraryDir = DEFAULT_LIB
 </p:notesMaster>`);
     zip.file('ppt/notesMasters/_rels/notesMaster1.xml.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="../theme/theme1.xml"/>
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="../theme/theme2.xml"/>
 </Relationships>`);
   }
 
@@ -1872,6 +2049,7 @@ export async function exportNativePptx(deck, { deckDir, libraryDir = DEFAULT_LIB
   <Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>
   <Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/>
   <Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>
+  ${hasNotesMaster ? '<Override PartName="/ppt/theme/theme2.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>' : ''}
   ${layoutOverrides}
   ${slideOverrides}
   ${notesOverrides}
@@ -1931,7 +2109,7 @@ export async function exportNativePptx(deck, { deckDir, libraryDir = DEFAULT_LIB
   <Relationship Id="${themeRid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="../theme/theme1.xml"/>
 </Relationships>`);
 
-  zip.file('ppt/theme/theme1.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+  const themeXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="CompanyLandscape2026">
   <a:themeElements>
     <a:clrScheme name="Landscape2026">
@@ -1953,9 +2131,13 @@ export async function exportNativePptx(deck, { deckDir, libraryDir = DEFAULT_LIB
       <a:bgFillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:bgFillStyleLst>
     </a:fmtScheme>
   </a:themeElements>
-</a:theme>`);
+</a:theme>`;
+  zip.file('ppt/theme/theme1.xml', themeXml);
+  // PowerPoint for Mac requires the notes master to own a separate theme part.
+  if (hasNotesMaster) zip.file('ppt/theme/theme2.xml', themeXml);
 
   const buffer = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', compressionOptions: { level: 6 } });
+  await verifyPptx(buffer,visibleSlides.length);
   if (outFile) {
     fs.mkdirSync(path.dirname(outFile), { recursive: true });
     fs.writeFileSync(outFile, buffer);

@@ -1,3 +1,4 @@
+import { syncManifest } from './project-manager.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,7 +8,7 @@ import { classifyImages } from './vision-classifier.mjs';
 const TTL = 30 * 60 * 1000;
 const BATCH_SIZE = 24;
 
-export function createIngestHandler({ deckDir, libraryDir, port, readBody, sendJson, saveSnapshot }) {
+export function createIngestHandler({ deckDir, libraryDir, port, readBody, sendJson, saveSnapshot, onLinksChanged }) {
   const sessions = new Map();
   const hosts = [`127.0.0.1:${port}`, `localhost:${port}`];
   const readDeck = () => JSON.parse(fs.readFileSync(path.join(deckDir, 'deck.json'), 'utf8'));
@@ -21,8 +22,8 @@ export function createIngestHandler({ deckDir, libraryDir, port, readBody, sendJ
   function cleanup() {
     for (const s of sessions.values()) if (!s.busy && Date.now() - s.lastUsed >= TTL) discard(s);
   }
-  setInterval(cleanup, 60000).unref();
-  process.once('exit', () => { for (const s of sessions.values()) discard(s); });
+  ingest.cleanup=cleanup;
+  ingest.dispose=()=>{ for(const s of sessions.values()) discard(s); };
 
   async function ingest(req, res, url) {
     const { origin, host } = req.headers;
@@ -52,8 +53,8 @@ export function createIngestHandler({ deckDir, libraryDir, port, readBody, sendJ
         const existing = new Map();
         for (const slot of session.recommendations) {
           const src = slot.currentSrc;
-          if (!/^(assets|library)\/[^\\]+\.(jpe?g|png|webp)$/i.test(src) || src.split('/').some(p=>p.startsWith('.') || !p)) continue;
-          const dir = src.startsWith('library/') ? libraryDir : path.join(deckDir, 'assets');
+          if (!/^(assets|links|library)\/[^\\]+\.(jpe?g|png|webp)$/i.test(src) || src.split('/').some(p=>p.startsWith('.') || !p)) continue;
+          const dir = src.startsWith('library/') ? libraryDir : (src.startsWith('links/') ? path.join(deckDir, 'links') : path.join(deckDir, 'assets'));
           try {
             if (!fs.lstatSync(dir).isDirectory()) continue;
             if (!existing.has(src)) existing.set(src, registerProjectImage(session, fs.realpathSync(dir), src, slot.acceptedCategories[0]));
@@ -82,6 +83,8 @@ export function createIngestHandler({ deckDir, libraryDir, port, readBody, sendJ
         if (action === 'commit') {
           session.committing = true;
           const result = await commitIngest({ session, deck, deckDir, saveSnapshot, mappings: body.mappings, documents: body.documents });
+          syncManifest(deckDir,result.deck);
+          try { onLinksChanged?.(); } catch (_) {}
           discard(session);
           return sendJson(res, 200, { ok: true, ...result });
         }

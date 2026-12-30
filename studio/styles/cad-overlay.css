@@ -1,0 +1,358 @@
+/* ==========================================================================
+   CAD 自动导入、坐标配准与分析图生成样式 (studio/styles/cad-overlay.css)
+   - Apple Liquid Glass 同心圆角：外框 28 / padding 12 -> 内区 16 -> 控件 10
+   ========================================================================== */
+
+#cadImportModal {
+  z-index: 1550;
+}
+#cadImportModal .modal-box.cad-modal-box {
+  width: min(1280px, 95vw);
+  height: min(850px, 90vh);
+  max-width: 95vw;
+  max-height: 90vh;
+  border-radius: 28px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: hidden;
+}
+
+.cad-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 6px 2px;
+  flex-shrink: 0;
+}
+.cad-head-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.cad-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ui-text-1);
+}
+.cad-sub {
+  font-size: 11.5px;
+  color: var(--ui-text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cad-head-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* 导入条 */
+.cad-upload-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border-radius: 16px;
+  border: 1px dashed rgba(168, 85, 247, 0.45);
+  background: var(--ui-ctrl-bg);
+  flex-shrink: 0;
+}
+.cad-upload-bar.is-dragover {
+  border-color: #A855F7;
+  background: rgba(168, 85, 247, 0.14);
+}
+.cad-upload-info {
+  font-size: 12px;
+  color: var(--ui-text-1);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.cad-upload-acts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* 双栏主工作区 */
+.cad-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 350px minmax(0, 1fr);
+  gap: 10px;
+}
+@media (max-width: 960px) {
+  .cad-body { grid-template-columns: 1fr; }
+}
+
+.cad-panel {
+  min-height: 0;
+  border-radius: 16px;
+  border: 1px solid var(--ui-border-soft);
+  background: var(--ui-ctrl-bg);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.cad-left-scroll {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.cad-sec {
+  padding: 9px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--ui-border-soft);
+  background: rgba(128,128,128,0.05);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.cad-sec-hd {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--ui-text-1);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.cad-mode-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.cad-mode-card {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--ui-border-soft);
+  background: transparent;
+  font-size: 11.5px;
+  color: var(--ui-text-1);
+  cursor: pointer;
+}
+.cad-mode-card.is-active {
+  border-color: rgba(168, 85, 247, 0.56);
+  background: rgba(168, 85, 247, 0.14);
+}
+
+.cad-layer-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+.cad-layer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 7px;
+  border-radius: 8px;
+  border: 1px solid var(--ui-border-soft);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.cad-layer-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.cad-layer-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+.cad-layer-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ui-text-1);
+}
+.cad-role-tag {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(168, 85, 247, 0.15);
+  color: var(--ui-text-1);
+  flex-shrink: 0;
+}
+
+.cad-slider-row {
+  display: grid;
+  grid-template-columns: 60px 1fr 44px;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--ui-text-2);
+}
+.cad-slider-row strong {
+  text-align: right;
+  color: var(--ui-text-1);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 右侧画布配准与预览区 */
+.cad-right-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--ui-border-soft);
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+.cad-stage-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow: hidden;
+}
+.cad-overlay-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #0d1017;
+  border: 1px solid var(--ui-border-soft);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.cad-overlay-frame {
+  position: relative;
+  width: 100%;
+  max-height: 100%;
+  aspect-ratio: 1355 / 1080;
+  overflow: hidden;
+  background: #090b10;
+}
+.cad-overlay-frame > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.72;
+  display: block;
+}
+.cad-overlay-frame > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* 2~3 点锚点配准双屏 */
+.cad-anchor-split {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+.cad-pick-box {
+  position: relative;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #0b0e14;
+  border: 1px solid var(--ui-border-soft);
+  display: flex;
+  flex-direction: column;
+}
+.cad-pick-cap {
+  padding: 5px 9px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #e2e8f0;
+  background: rgba(15, 23, 42, 0.82);
+  border-bottom: 1px solid rgba(255,255,255,0.08);
+  flex-shrink: 0;
+}
+.cad-pick-canvas {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  cursor: crosshair;
+  overflow: hidden;
+}
+.cad-pick-canvas img,
+.cad-pick-canvas svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.cad-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 16px;
+  border: 1px solid var(--ui-border-soft);
+  background: var(--ui-ctrl-bg);
+  font-size: 11.5px;
+  color: var(--ui-text-2);
+  flex-shrink: 0;
+}
+
+/* 版本中心：彩平 × CAD 联动时间线卡片 */
+.cad-ver-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+}
+.cad-ver-card {
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--ui-border-soft);
+  background: rgba(128,128,128,0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cad-ver-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.cad-ver-tags {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}

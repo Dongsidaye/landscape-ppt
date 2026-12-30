@@ -1,14 +1,24 @@
-# Landscape PPT Studio (`landscape-ppt` · v2.8.0)
+# Landscape PPT Studio (`landscape-ppt` · v2.12.0)
 
 > 专为建筑景观、住宅示范区与大区方案汇报打造的全流程 AI + Apple 液态玻璃可视化工作台与 1:1 全原生矢量 OOXML 导出引擎（Agent Skill for Antigravity / Codex / Claude Code / OpenClaw）。
 
-[![Version](https://img.shields.io/badge/version-2.8.0-147A4B?style=flat-square)](#)
+[![Version](https://img.shields.io/badge/version-2.12.0-147A4B?style=flat-square)](#)
 [![Canvas](https://img.shields.io/badge/canvas-527.98%C3%97296.99mm%20(16%3A9%20A3)-0071E3?style=flat-square)](#)
 [![Master Slides](https://img.shields.io/badge/archetypes-16%20Masters%20%2B%2012%20T09%20Vectors-8C7355?style=flat-square)](#)
 [![Export](https://img.shields.io/badge/export-Native%20PPTX%20%2B%203x%20HD%20PDF%20%2B%20.lppt-1D1D1F?style=flat-square)](#)
 [![License](https://img.shields.io/badge/license-MIT-555555?style=flat-square)](LICENSE)
 
 > **快速导航**：[一、工作台界面与双模美学](#一工作台界面与双模美学) · [二、设计师高频直操巧思（T11A拼图/InDesign裁剪/T10视点锥/T08客群）](#二设计师高频直操巧思与核心母版黑科技) · [三、总图矢量与真实比例尺测算](#三t09--t16-总图矢量分析与真实比例尺测算) · [四、AI 提效引擎（文件夹配页/槽位生图/语音改页/自动翻译）](#四ai-提效引擎文件夹智能配页--槽位生图--语音与翻译) · [五、多方案管理、全局指标与多语言派生](#五方案大厅跨方案抽页全局指标与多语言派生v280) · [六、改稿闭环、影院演示与跨设备协作](#六甲方改稿闭环全屏影院演示与跨设备-lppt-协作) · [七、1:1 原生矢量导出与工程安全](#七11-全原生矢量导出与工程安全) · [八、快速上手与示例](#八3-分钟快速上手与示例) · **[完整功能与快捷键百科（docs/FEATURES.md）](docs/FEATURES.md)** · **[系统设计说明（docs/DESIGN.md）](docs/DESIGN.md)**
+
+---
+
+## 最新版本亮点（v2.9.0 – v2.12.0）
+
+- **v2.12.0 · PowerPoint + InDesign 专业编辑能力矩阵**：新增智能照片多图布局引擎（`photo-layout.mjs`）与版面编排增强（`editorial.mjs`），进一步升级自由画框、文字/图片悬浮微调与 1:1 原生矢量 `.pptx` 导出还原度。
+- **v2.11.0 · CAD 自动导入与竖向标高 / 消防矢量叠加**：顶栏一键导入 `.dxf` / `.svg`（Node 零依赖直读）与 `.dwg`，自动识别消防登高面、车道、竖向高程文本与用地红线，输出独立高清 `.svg` + `T09` 原生矢量分析图，并支持「彩平 × CAD」版本联动管理。
+- **v2.10.0 · InDesign 风格图片链接与本地热更新**：通过 `links/manifest.json` 追踪原图路径，在 Photoshop / Lumion / CAD 中覆盖原图后经 SSE 自动原位刷新全部引用页，100% 保留原有裁剪（`focal`）、滤镜、画框与矢量标注。
+- **v2.9.0 · 交付预检与工程资产保护**：导出前自动执行 `preflight-delivery` 体检（拦阻缺图、异常图片头、失效测量标注、未解析变量），并强化原子落盘与资产租约保护。
+- **一键离线包下载**：可直接前往 [Releases (`v2.12.0`)](https://github.com/Dongsidaye/landscape-ppt/releases/tag/v2.12.0) 下载自包含 `jszip` 依赖的 `.zip`，解压放进 `~/.agents/skills/` 即装即用。
 
 ---
 

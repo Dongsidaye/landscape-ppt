@@ -58,8 +58,8 @@ export function slideSlots(slide, global = {}) {
       add('minimapImg', '视角定位图', ['master_plan'], 1.46, { currentSrc: d.useGlobalMinimap !== false && global.masterplanImg || d.minimapImg, priority: 3 });
       break;
     case 'T11A': {
-      const n = Math.max(2, Math.min(8, d.count || d.items?.length || 5));
-      const ratios = { 2: [1.11], 3: [1.27, 1.92, 1.92], 4: [2.25], 5: [1.42, 1.99, 0.79, 1.03, 1.43], 6: [1.49], 7: [1.21, 1.21, 1.21, 1.21, 1.38, 1.38, 1.38], 8: [1.11] };
+      const n = Math.max(1, Math.min(8, d.count || d.items?.length || 5));
+      const ratios = { 1: [1.9], 2: [1.11], 3: [1.27, 1.92, 1.92], 4: [2.25], 5: [1.42, 1.99, 0.79, 1.03, 1.43], 6: [1.49], 7: [1.21, 1.21, 1.21, 1.21, 1.38, 1.38, 1.38], 8: [1.11] };
       series('items', n, '铺装或部品', ['material'], i => ratios[n]?.[i] ?? ratios[n]?.[0] ?? 1);
       break;
     }

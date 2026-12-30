@@ -121,12 +121,13 @@ test('v2.8.0 full-stack: Project Hub, Cherry-Pick, T09 Scale/Radius, Variables/A
     assert.equal(inspRes.ok, true);
     assert.equal(inspRes.slides.length, 7);
 
-    const beforeDeck = await (await fetch(`${baseUrl}/api/deck`)).json();
+    const before = await fetch(`${baseUrl}/api/deck`);
+    const beforeDeck = await before.json();
     const beforeCount = beforeDeck.slides.length;
 
     const commitRes = await (await fetch(`${baseUrl}/api/hub/cherry-pick/commit`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'X-Expected-Deck-Revision': before.headers.get('X-Deck-Revision') },
       body: JSON.stringify({
         sourceDir: wizRes.dir,
         slideIndices: [0, 3],
@@ -281,7 +282,7 @@ test('v2.8.0 full-stack: Project Hub, Cherry-Pick, T09 Scale/Radius, Variables/A
     assert.equal(locEn.ok, true);
     const enDeck = JSON.parse(fs.readFileSync(path.join(locEn.dir, 'deck.json'), 'utf8'));
     assert.equal(enDeck.meta.locale, 'en');
-    assert.ok(enDeck.slides.some((s) => s.fontScales && s.fontScales.titleZh <= 0.9), 'English mode must auto-scale titleZh to prevent overflow');
+    assert.ok(enDeck.slides.some((s) => s.data?._fontScale && s.data._fontScale.titleZh <= 0.9), 'English mode must auto-scale titleZh via data._fontScale to prevent overflow');
 
     // Master deck must remain 100% untouched!
     const masterSnapshotAfter = fs.readFileSync(path.join(masterDir, 'deck.json'), 'utf8');

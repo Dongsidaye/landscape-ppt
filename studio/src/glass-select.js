@@ -73,7 +73,13 @@ function openGlassSelectMenu(selectEl, trigger) {
     item.className = `lg-select-opt${opt.value === selectEl.value ? ' selected' : ''}`;
     item.style.setProperty('--i', String(Math.min(idx, 8)));
     item.dataset.val = opt.value;
-    item.innerHTML = `<span class="lg-select-opt-txt">${opt.textContent}</span><span class="lg-select-opt-chk">${opt.value === selectEl.value ? iconHtml('check', 'sm') : ''}</span>`;
+    const txtSpan = document.createElement('span');
+    txtSpan.className = 'lg-select-opt-txt';
+    txtSpan.textContent = opt.textContent;
+    const chkSpan = document.createElement('span');
+    chkSpan.className = 'lg-select-opt-chk';
+    if (opt.value === selectEl.value) chkSpan.innerHTML = iconHtml('check', 'sm');
+    item.append(txtSpan, chkSpan);
     item.addEventListener('click', (e) => {
       e.stopPropagation();
       const changed = selectEl.value !== opt.value;

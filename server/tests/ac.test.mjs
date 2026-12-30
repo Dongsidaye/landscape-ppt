@@ -45,6 +45,7 @@ test('isolated agy double with a real PNG, queue, cancel, host errors, apply and
   const deckDir=path.join(base,'deck'), folder=path.join(base,'pool'), assets=path.join(deckDir,'assets');
   const deckPath=path.join(deckDir,'deck.json');
   fs.mkdirSync(folder);fs.mkdirSync(assets,{recursive:true});
+  fs.mkdirSync(path.join(base,'library'));
   const deck={global:{},slides:[{id:'slide',type:'T01',data:{bg:''}},{id:'plan',type:'T09',data:{mode:'plan'}},{id:'detail',type:'T10',data:{}}]};
   fs.writeFileSync(deckPath,JSON.stringify(deck));
   const png=path.join(base,'source.png');
@@ -74,7 +75,7 @@ else {
   const port=socket.address().port;
   socket.close();
   await once(socket,'close');
-  const server=spawn(process.execPath,[path.join(root,'server/serve.mjs'),'--deck',deckDir,'--library',path.join(root,'library'),'--port',String(port)],{
+  const server=spawn(process.execPath,[path.join(root,'server/serve.mjs'),'--deck',deckDir,'--library',path.join(base,'library'),'--port',String(port)],{
     cwd:base,env:{...process.env,TMPDIR:base,PATH:base+':/usr/bin:/bin'},stdio:['ignore','pipe','inherit'],
   });
   t.after(async()=>{
@@ -136,7 +137,7 @@ else {
   const final=await api('/api/ingest/commit',{token,mappings:[
     {slideId:'slide',field:'bg',sourceId:result.item.id},
     {slideId:'plan',field:'planImg',syncGlobal:true,sourceId:scan.items[0].id},
-  ]});
+  ]},'POST',{'X-Expected-Deck-Revision':(await fetch(host+'/api/deck')).headers.get('X-Deck-Revision')});
   assert.equal(final.deck.slides[0].data.bg,result.src);
   assert.equal(final.deck.slides[2].data.minimapImg,final.deck.global.masterplanImg);
   assert.equal(JSON.parse(fs.readFileSync(manifest)).length,2);

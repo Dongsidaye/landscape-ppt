@@ -34,7 +34,7 @@ const GPU_PANE_SELECTORS = [
 
 // 覆盖在幻灯片/侧栏之上的高阶悬浮面板与底栏胶囊（全站 100% 统一为 2x Retina 凸弯月面折射 + RGB 边缘色散 + 智能底色明度反色纯液态玻璃）
 const OVERLAY_PANE_SELECTORS = [
-  '#folderMappingModal .modal-box', '#revisionHubModal .modal-box', '#deckConflictModal .modal-box', '#projectHubModal .modal-box', '#variablesModal .modal-box', '#aiImgPopover', '#aiImgTaskPill',
+  '#folderMappingModal .modal-box', '#linksManagerModal .modal-box', '#assetLibraryModal .modal-box', '#cadImportModal .modal-box', '#revisionHubModal .modal-box', '#deckConflictModal .modal-box', '#projectHubModal .modal-box', '#variablesModal .modal-box', '#aiImgPopover', '#aiImgTaskPill', '#findReplacePopover', '#shapePickerPop', '.lm-live-toast',
   '.ai-dock-bar',
   '.stage-zoom-bar',
   '.slide-meta-bar',

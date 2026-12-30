@@ -11,6 +11,8 @@
    ========================================================================== */
 
 import fs from 'node:fs';
+import { implicitImages, webProjection } from './delivery-preflight.mjs';
+import { safeChild } from './asset-store.mjs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -79,7 +81,8 @@ export function savePublishConfig(patch = {}, libraryDir = DEFAULT_LIBRARY_DIR) 
 
 function collectImageRefs(obj, out = new Set()) {
   if (typeof obj === 'string') {
-    if (obj.startsWith('assets/') || obj.startsWith('library/')) out.add(obj);
+    const clean = obj.split('?')[0].split('#')[0];
+    if (clean.startsWith('assets/') || clean.startsWith('links/') || clean.startsWith('library/')) out.add(clean);
     return out;
   }
   if (Array.isArray(obj)) { obj.forEach((v) => collectImageRefs(v, out)); return out; }
@@ -261,6 +264,7 @@ const STATIC_BOOT_JS = `import { initPresenterMode } from './presenter.js';
     const loading = document.getElementById('webPresLoading');
     if (loading) loading.remove();
     const presenter = initPresenterMode({
+      standalone: true,
       getDeck: () => deck,
       getCurrentIdx: () => 0,
       goTo: () => {},
@@ -442,14 +446,7 @@ export async function buildStaticWebPresentation(deckDir, {
   const rawDeck = deckOverride || JSON.parse(fs.readFileSync(path.join(absDeckDir, 'deck.json'), 'utf-8'));
 
   // 过滤隐藏页，仅打包汇报可见页所需资源
-  const visibleSlides = (rawDeck.slides || []).filter((s) => !s.hidden);
-  const exportDeck = JSON.parse(JSON.stringify({
-    ...rawDeck,
-    slides: visibleSlides.length ? visibleSlides : (rawDeck.slides || []),
-  }));
-  // 去掉编辑器历史旧图以大幅瘦身网页加载体积
-  delete exportDeck.history;
-
+  const exportDeck = webProjection(rawDeck);
   const outDir = path.join(absDeckDir, 'exports', 'web-presentation');
   if (fs.existsSync(outDir)) fs.rmSync(outDir, { recursive: true, force: true });
   fs.mkdirSync(path.join(outDir, 'styles'), { recursive: true });
@@ -464,13 +461,18 @@ export async function buildStaticWebPresentation(deckDir, {
     ['styles/studio.css', path.join(STUDIO_DIR, 'styles', 'studio.css')],
     ['styles/liquid-glass.css', path.join(STUDIO_DIR, 'styles', 'liquid-glass.css')],
     ['src/renderer.js', path.join(STUDIO_DIR, 'src', 'renderer.js')],
-    ['src/presets.js', path.join(STUDIO_DIR, 'src', 'presets.js')],
     ['src/presenter.js', path.join(STUDIO_DIR, 'src', 'presenter.js')],
     ['src/optical-lens.js', path.join(STUDIO_DIR, 'src', 'optical-lens.js')],
-    ['src/icons.js', path.join(STUDIO_DIR, 'src', 'icons.js')],
   ];
   for (const [rel, srcPath] of staticFiles) {
-    if (!fs.existsSync(srcPath)) continue;
+    // Walk static module dependencies, including shared render helpers.
+    if (/\.(m?js)$/.test(rel)) {
+      const code = fs.readFileSync(srcPath,'utf8');
+      for (const [,dep] of code.matchAll(/^\s*(?:import|export)\s+(?:[^;]*?\s+from\s+)?['"](\.[^'"]+)['"]/gm)) {
+        const name=path.posix.join(path.posix.dirname(rel),dep);
+        if (!staticFiles.some(([key])=>key===name)) staticFiles.push([name,safeChild(STUDIO_DIR,name)]);
+      }
+    }
     const content = fs.readFileSync(srcPath);
     const dst = path.join(outDir, rel);
     fs.mkdirSync(path.dirname(dst), { recursive: true });
@@ -481,18 +483,29 @@ export async function buildStaticWebPresentation(deckDir, {
   zip.file('src/web-player-boot.js', STATIC_BOOT_JS);
 
   // 2) 收集并拷贝所有被引用的 assets/ 与 library/ 图片（library 自动重映射到 assets/_lib/ 保证 0 破图！）
+  for(const ref of implicitImages(exportDeck)) {
+    const file=resolveAssetFilePath(ref,absDeckDir,libraryDir) ||
+      resolveAssetFilePath(ref,absDeckDir,path.resolve(HERE,'../library'));
+    if(!file) throw new Error('缺少播放器资源 '+ref);
+    const dst=safeChild(outDir,ref);
+    fs.mkdirSync(path.dirname(dst),{recursive:true});
+    const bytes=fs.readFileSync(file);
+    fs.writeFileSync(dst,bytes);
+    zip.file(ref,bytes);
+  }
   const refs = collectImageRefs(exportDeck);
   const remap = new Map();
   let mediaCount = 0;
   for (const ref of refs) {
     const abs = resolveAssetFilePath(ref, absDeckDir, libraryDir);
-    if (!abs || !fs.existsSync(abs) || !fs.statSync(abs).isFile()) continue;
+    if (!abs) throw new Error('缺少素材 '+ref);
     let targetRel = ref;
     if (ref.startsWith('library/')) {
       targetRel = `assets/_lib/${ref.slice('library/'.length)}`;
       remap.set(ref, targetRel);
     }
-    const dst = path.join(outDir, targetRel);
+    if (zip.file(targetRel)) throw new Error('打包路径冲突 '+ref);
+    const dst = safeChild(outDir, targetRel);
     fs.mkdirSync(path.dirname(dst), { recursive: true });
     const buf = fs.readFileSync(abs);
     fs.writeFileSync(dst, buf);

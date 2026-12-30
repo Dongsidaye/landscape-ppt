@@ -1,3 +1,5 @@
+import { downloadProject } from './delivery.js';
+import { commitRequest, enterWorkspace } from './document-session.js';
 /* ==========================================================================
    文件保存管理、多版本记录与跨设备 .lppt 便携包中心 (studio/src/file-version-ui.js)
    - 文件保存 / ⌘S / 本地备份 / 另存为（切换工作区） / 另存为副本（保留当前） / 最近项目切换
@@ -25,6 +27,10 @@ function fmtTime(iso) {
 
 export function initFileVersionCenter(hooks) {
   const modal = document.getElementById('snapshotsModal');
+  // Preserve the dialog on network errors and version conflicts.
+  const attempt=fn=>async (...args)=>{
+    try { await fn(...args); } catch(err) { hooks.showToast(err.message,3200); }
+  };
   if (!modal) return { open() {}, saveNow() {} };
 
   const btnOpen = document.getElementById('btnSnapshots');
@@ -34,16 +40,38 @@ export function initFileVersionCenter(hooks) {
   const tabs = {
     file: document.getElementById('tabFvFile'),
     versions: document.getElementById('tabSnapMilestones'),
+    cad: document.getElementById('tabFvCadVersions'),
     portable: document.getElementById('tabFvPortable'),
     imgs: document.getElementById('tabSnapHistoryImgs'),
   };
   const panes = {
     file: document.getElementById('fvFilePane'),
     versions: document.getElementById('snapMilestonesPane'),
+    cad: document.getElementById('fvCadVersionsPane'),
     portable: document.getElementById('fvPortablePane'),
     imgs: document.getElementById('snapHistoryImgsPane'),
   };
 
+  async function fetchDownload(url, fallbackName) {
+    const r = await fetch(url);
+    if (!r.ok) {
+      const err = await r.json().catch(() => ({}));
+      throw new Error(err.error || `下载失败 (HTTP ${r.status})`);
+    }
+    const cd = r.headers.get('Content-Disposition') || '';
+    const m = cd.match(/filename\*=UTF-8''([^;]+)/i);
+    const name = m ? decodeURIComponent(m[1]) : fallbackName;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(await r.blob());
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+
+  async function ready() {
+    try { await hooks.flushSave(); return true; }
+    catch(e) { hooks.showToast(e.message); return false; }
+  }
   let activeTab = 'file';
   let versionFilter = 'all';
   let cachedInfo = null;
@@ -54,14 +82,86 @@ export function initFileVersionCenter(hooks) {
     Object.entries(tabs).forEach(([k, el]) => el?.classList.toggle('active', k === tabKey));
     Object.entries(panes).forEach(([k, el]) => { if (el) el.style.display = k === tabKey ? 'flex' : 'none'; });
     if (tabKey === 'imgs') renderHistoryImgs();
+    if (tabKey === 'cad') renderCadVersions();
   }
+
+  async function renderCadVersions() {
+    const listEl = document.getElementById('fvCadVersionsList');
+    if (!listEl) return;
+    try {
+      const r = await fetch('api/cad/versions');
+      const j = await r.json();
+      const versions = j.versions || [];
+      if (!versions.length) {
+        listEl.innerHTML = `<div class="insp-hint" style="padding:18px 8px;text-align:center;">暂无彩平 × CAD 联动记录。点击上方「打开 CAD 分析图导入引擎」导入 DXF / SVG 总图后，系统将自动把彩平版本、配准矩阵与各分析图 SVG 归档在此。</div>`;
+        return;
+      }
+      listEl.innerHTML = versions.map((v) => `
+        <div class="cad-ver-card">
+          <div class="cad-ver-top">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span class="fv-ver-pill">${esc(v.versionTag || 'MP-V1')}</span>
+              <strong>${esc(v.cadName || v.cadSrc || 'CAD 总图')}</strong>
+              <span style="font-size:11px;color:var(--ui-text-2);">${esc(fmtTime(v.createdAt))}</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;">
+              ${v.snapshotId ? `<button type="button" class="qa-btn" data-cad-restore="${esc(v.snapshotId)}">恢复此联动版本</button>` : ''}
+            </div>
+          </div>
+          <div style="font-size:11px;color:var(--ui-text-2);">
+            彩平底图：<code>${esc(v.masterplanSrc || '未绑定')}</code> · 锚点数：${(v.anchors || []).length} 组
+          </div>
+          <div class="cad-ver-tags">
+            ${(v.overlays || []).map((ov) => `
+              <button type="button" class="qa-btn" data-cad-jump="${esc(ov.slideId)}" style="height:24px;font-size:11px;">
+                ${esc(ov.titleZh)}（${ov.vectorCount} 项）
+              </button>
+              ${ov.svgSrc ? `<a class="qa-btn" href="${esc(ov.svgSrc)}" target="_blank" download style="height:24px;font-size:11px;text-decoration:none;display:inline-flex;align-items:center;">下载 SVG</a>` : ''}
+            `).join('')}
+          </div>
+        </div>`).join('');
+
+      listEl.querySelectorAll('[data-cad-jump]').forEach((b) => {
+        b.addEventListener('click', () => {
+          const deck = hooks.getDeck?.();
+          const idx = (deck?.slides || []).findIndex((s) => s.id === b.dataset.cadJump);
+          if (idx >= 0) {
+            modal.classList.remove('open');
+            hooks.goTo?.(idx);
+          }
+        });
+      });
+      listEl.querySelectorAll('[data-cad-restore]').forEach((b) => {
+        b.addEventListener('click', attempt(async () => {
+          if (!confirm('确认恢复到此彩平 × CAD 联动版本？（恢复前会自动保留当前保护点）')) return;
+          const res = await commitRequest('api/versions/restore', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: b.dataset.cadRestore }),
+          });
+          const data = await res.json();
+          if (!res.ok || !data.ok) throw new Error(data.error || '恢复失败');
+          hooks.onRestoreDeck?.(data.deck);
+          modal.classList.remove('open');
+          hooks.showToast?.('已恢复到所选彩平 × CAD 联动版本', 2600);
+        }));
+      });
+    } catch (err) {
+      listEl.innerHTML = `<div class="insp-hint" style="color:#ff453a;">加载失败：${esc(err.message)}</div>`;
+    }
+  }
+
+  document.getElementById('fvBtnOpenCadTool')?.addEventListener('click', () => {
+    modal.classList.remove('open');
+    document.getElementById('btnCadImport')?.click();
+  });
 
   Object.entries(tabs).forEach(([k, el]) => {
     el?.addEventListener('click', () => switchTab(k));
   });
 
   async function fetchInfo() {
-    const r = await fetch('/api/project/info');
+    const r = await fetch('api/project/info');
     const j = await r.json();
     if (j.ok && j.info) {
       cachedInfo = j.info;
@@ -131,9 +231,10 @@ export function initFileVersionCenter(hooks) {
           </div>`).join('')
         : '<div class="insp-hint" style="padding:8px 2px;">暂无本地备份。点击上方「生成本地备份」将同步在 backups/ 落盘 .lppt 离线备份包。</div>';
       bakList.querySelectorAll('[data-dl-bak]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          window.location.href = `/api/project/backup/download?file=${encodeURIComponent(btn.dataset.dlBak)}`;
-        });
+        btn.addEventListener('click', attempt(async () => {
+          const fname = btn.dataset.dlBak;
+          await fetchDownload(`api/project/backup/download?file=${encodeURIComponent(fname)}`, fname || 'backup.lppt');
+        }));
       });
     }
 
@@ -154,26 +255,22 @@ export function initFileVersionCenter(hooks) {
           </div>`).join('')
         : '<div class="insp-hint" style="padding:8px 2px;">暂无其他本机历史项目。</div>';
       recList.querySelectorAll('[data-switch-dir]').forEach((btn) => {
-        btn.addEventListener('click', async () => {
+        btn.addEventListener('click', attempt(async () => {
           const targetDir = btn.dataset.switchDir;
           if (!targetDir) return;
-          await hooks.flushSave();
-          const r = await fetch('/api/project/switch', {
+          if (!await ready()) return;
+          const r = await fetch('api/project/switch', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ deckDir: targetDir }),
           });
           const j = await r.json();
           if (j.ok && j.deck) {
-            hooks.replaceDeck(j.deck);
-            cachedInfo = j.info;
-            updateTopVersionBadge(j.info);
-            modal.classList.remove('open');
-            hooks.showToast(`已切换工作区至「${j.info?.manifest?.title || '目标项目'}」`, 2800);
+            await enterWorkspace(r);
           } else {
             hooks.showToast(`切换失败：${j.error || '未知错误'}`, 3000);
           }
-        });
+        }));
       });
     }
   }
@@ -220,15 +317,15 @@ export function initFileVersionCenter(hooks) {
           <button type="button" class="qa-btn danger" data-del="${esc(v.id)}" ${v.pinned ? 'disabled title="已置顶，请先取消置顶"' : ''}>删</button>
         </div>`;
 
-      row.querySelector('[data-pin]')?.addEventListener('click', async () => {
-        const r = await fetch(`/api/versions/${encodeURIComponent(v.id)}`, {
+      row.querySelector('[data-pin]')?.addEventListener('click', attempt(async () => {
+        const r = await commitRequest(`api/versions/${encodeURIComponent(v.id)}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ pinned: !v.pinned }),
         });
         const j = await r.json();
         if (j.ok) { await refreshAll(); hooks.showToast(v.pinned ? '已取消置顶' : '已置顶保护此版本', 1600); }
-      });
+      }));
 
       row.querySelector('[data-diff]')?.addEventListener('click', async () => {
         const box = row.querySelector(`[data-diff-box="${CSS.escape(v.id)}"]`);
@@ -236,7 +333,7 @@ export function initFileVersionCenter(hooks) {
         if (box.style.display === 'block') { box.style.display = 'none'; return; }
         box.style.display = 'block';
         box.textContent = '正在计算与当前稿件的逐页差异...';
-        const r = await fetch(`/api/versions/${encodeURIComponent(v.id)}/diff`);
+        const r = await fetch(`api/versions/${encodeURIComponent(v.id)}/diff`);
         const j = await r.json();
         if (!j.ok) { box.textContent = `对比失败：${j.error || ''}`; return; }
         const d = j.diff || {};
@@ -251,9 +348,9 @@ export function initFileVersionCenter(hooks) {
         box.innerHTML = lines.join('<br/>');
       });
 
-      row.querySelector('[data-restore]')?.addEventListener('click', async () => {
-        await hooks.flushSave();
-        const r = await fetch('/api/versions/restore', {
+      row.querySelector('[data-restore]')?.addEventListener('click', attempt(async () => {
+        if (!await ready()) return;
+        const r = await commitRequest('api/versions/restore', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ id: v.id }),
@@ -268,13 +365,13 @@ export function initFileVersionCenter(hooks) {
         } else {
           hooks.showToast(`恢复失败：${j.error || ''}`, 3000);
         }
-      });
+      }));
 
       row.querySelector('[data-fork]')?.addEventListener('click', async () => {
         const defName = `${cachedInfo?.manifest?.title || '方案'}_${v.versionTag || '历史'}_副本`;
         const name = window.prompt('将此历史版本另存为独立项目副本（不影响当前编辑），请输入新项目名称：', defName);
         if (!name || !name.trim()) return;
-        const r = await fetch('/api/project/save-copy', {
+        const r = await fetch('api/project/save-copy', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ newName: name.trim(), versionId: v.id }),
@@ -289,17 +386,17 @@ export function initFileVersionCenter(hooks) {
         }
       });
 
-      row.querySelector('[data-dl]')?.addEventListener('click', () => {
-        window.location.href = `/api/project/export-package?versionId=${encodeURIComponent(v.id)}&includeHistory=0&bundleLibrary=1`;
+      row.querySelector('[data-dl]')?.addEventListener('click', attempt(async () => {
         hooks.showToast(`正在打包历史版本「${v.name}」为跨设备 .lppt...`, 2400);
-      });
+        await fetchDownload(`api/project/export-package?versionId=${encodeURIComponent(v.id)}&includeHistory=0&bundleLibrary=1`, `${v.versionTag || v.id}.lppt`);
+      }));
 
-      row.querySelector('[data-del]')?.addEventListener('click', async () => {
-        const r = await fetch(`/api/versions/${encodeURIComponent(v.id)}`, { method: 'DELETE' });
+      row.querySelector('[data-del]')?.addEventListener('click', attempt(async () => {
+        const r = await commitRequest(`api/versions/${encodeURIComponent(v.id)}`, { method: 'DELETE' });
         const j = await r.json();
         if (j.ok) await refreshAll();
         else hooks.showToast(j.error || '删除失败', 2600);
-      });
+      }));
 
       snapList.appendChild(row);
     });
@@ -330,26 +427,16 @@ export function initFileVersionCenter(hooks) {
 
   async function saveNow({ createMilestone = false, milestoneName = '', milestoneNote = '' } = {}) {
     try {
-      const deck = hooks.getDeck();
-      const r = await fetch('/api/project/save', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ deck, createMilestone, milestoneName, milestoneNote }),
-      });
-      const j = await r.json();
-      if (j.ok) {
-        cachedInfo = j.info;
-        updateTopVersionBadge(j.info);
-        if (savePill) {
-          savePill.textContent = `已保存 ${new Date().toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit' })}`;
-          savePill.classList.remove('saving');
-        }
-        if (modal.classList.contains('open')) {
-          renderFilePane(j.info);
-          renderVersionsPane(j.info);
-        }
-        hooks.showToast(createMilestone ? `已保存并记录新里程碑「${j.version?.name || '新版本'}」` : '已立即保存 deck.json 与 manifest.json', 2200);
+      await hooks.flushSave(true);
+      if (createMilestone) {
+        const res = await commitRequest('api/versions', {
+          method: 'POST', headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({name:milestoneName,note:milestoneNote,kind:'manual'}),
+        });
+        if (!res.ok) throw new Error((await res.json()).error);
       }
+      if (modal.classList.contains('open')) await refreshAll();
+      hooks.showToast(createMilestone ? '已保存并记录新里程碑' : '已保存当前工程',2200);
     } catch (err) {
       hooks.showToast(`保存失败：${err.message}`, 3000);
     }
@@ -372,6 +459,7 @@ export function initFileVersionCenter(hooks) {
 
   // Ctrl+S / Cmd+S 全局立即保存快捷键
   window.addEventListener('keydown', (e) => {
+    if (e.defaultPrevented || e.isComposing) return;
     if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') {
       e.preventDefault();
       saveNow();
@@ -387,15 +475,16 @@ export function initFileVersionCenter(hooks) {
     saveNow({ createMilestone: true, milestoneName: name.trim() || defName });
   });
 
-  document.getElementById('fvBtnBackupNow')?.addEventListener('click', async () => {
+  document.getElementById('fvBtnBackupNow')?.addEventListener('click', attempt(async () => {
     const label = document.getElementById('fvBackupLabel')?.value?.trim() || '';
     const btn = document.getElementById('fvBtnBackupNow');
     if (btn) { btn.disabled = true; btn.textContent = '备份打包中...'; }
     try {
-      const r = await fetch('/api/project/backup', {
+      if (!await ready()) return;
+      const r = await commitRequest('api/project/backup', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ label, deck: hooks.getDeck(), includeHistory: true }),
+        body: JSON.stringify({ label, includeHistory: true }),
       });
       const j = await r.json();
       if (j.ok) {
@@ -411,35 +500,31 @@ export function initFileVersionCenter(hooks) {
     } finally {
       if (btn) { btn.disabled = false; btn.textContent = '生成本地备份 (.lppt)'; }
     }
-  });
+  }));
 
-  document.getElementById('fvBtnSaveAs')?.addEventListener('click', async () => {
+  document.getElementById('fvBtnSaveAs')?.addEventListener('click', attempt(async () => {
     const newName = document.getElementById('fvSaveAsName')?.value?.trim();
     const targetParentDir = document.getElementById('fvSaveAsDir')?.value?.trim() || '';
     if (!newName) { hooks.showToast('请输入另存为的新项目名称', 2200); return; }
     const btn = document.getElementById('fvBtnSaveAs');
     if (btn) { btn.disabled = true; btn.textContent = '正在另存并切换...'; }
     try {
-      const r = await fetch('/api/project/save-as', {
+      if (!await ready()) return;
+      const r = await fetch('api/project/save-as', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ newName, targetParentDir, deck: hooks.getDeck() }),
       });
       const j = await r.json();
       if (j.ok && j.deck) {
-        hooks.replaceDeck(j.deck);
-        cachedInfo = j.info;
-        updateTopVersionBadge(j.info);
-        renderFilePane(j.info);
-        renderVersionsPane(j.info);
-        hooks.showToast(`已另存为并切换至新项目「${j.title}」`, 3200);
+        await enterWorkspace(r);
       } else {
         hooks.showToast(`另存为失败：${j.error || ''}`, 3000);
       }
     } finally {
       if (btn) { btn.disabled = false; btn.textContent = '另存为并切换打开'; }
     }
-  });
+  }));
 
   document.getElementById('fvBtnSaveCopy')?.addEventListener('click', async () => {
     const newName = document.getElementById('fvSaveCopyName')?.value?.trim();
@@ -448,7 +533,7 @@ export function initFileVersionCenter(hooks) {
     const btn = document.getElementById('fvBtnSaveCopy');
     if (btn) { btn.disabled = true; btn.textContent = '正在生成副本...'; }
     try {
-      const r = await fetch('/api/project/save-copy', {
+      const r = await fetch('api/project/save-copy', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ newName, targetParentDir, deck: hooks.getDeck() }),
@@ -466,21 +551,22 @@ export function initFileVersionCenter(hooks) {
     }
   });
 
-  document.getElementById('fvBtnDownloadCopyPkg')?.addEventListener('click', () => {
-    window.location.href = '/api/project/export-package?includeHistory=1&bundleLibrary=1';
-    hooks.showToast('正在下载 .lppt 跨设备完整副本...', 2400);
-  });
+  document.getElementById('fvBtnDownloadCopyPkg')?.addEventListener('click', attempt(async () => {
+    await downloadProject(hooks.getDeck());
+    hooks.showToast('已生成包含当前编辑内容的 .lppt 完整副本', 2400);
+  }));
 
   // Tab 2 多版本：创建里程碑 + 筛选器
-  document.getElementById('btnSaveSnapshot')?.addEventListener('click', async () => {
+  document.getElementById('btnSaveSnapshot')?.addEventListener('click', attempt(async () => {
     const nameInp = document.getElementById('snapNameInput');
     const noteInp = document.getElementById('snapNoteInput');
     const name = nameInp?.value?.trim() || `V${(cachedInfo?.stats?.manualVersionCount || 0) + 1} 轮次里程碑`;
     const note = noteInp?.value?.trim() || '';
-    const r = await fetch('/api/versions', {
+    if (!await ready()) return;
+    const r = await commitRequest('api/versions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, note, kind: 'manual', deck: hooks.getDeck() }),
+      body: JSON.stringify({ name, note, kind: 'manual' }),
     });
     const j = await r.json();
     if (j.ok) {
@@ -489,7 +575,7 @@ export function initFileVersionCenter(hooks) {
       await refreshAll();
       hooks.showToast(`已记录新版本「${j.version?.versionTag || ''} · ${name}」`, 2400);
     }
-  });
+  }));
 
   document.querySelectorAll('#fvVerFilters [data-vfilter]').forEach((chip) => {
     chip.addEventListener('click', () => {
@@ -500,11 +586,13 @@ export function initFileVersionCenter(hooks) {
   });
 
   // Tab 3 跨设备 .lppt 打包与打开
-  document.getElementById('fvBtnExportPortable')?.addEventListener('click', () => {
+  document.getElementById('fvBtnExportPortable')?.addEventListener('click', async () => {
     const incHist = document.getElementById('fvOptIncHistory')?.checked !== false ? '1' : '0';
     const incLib = document.getElementById('fvOptIncLib')?.checked !== false ? '1' : '0';
-    window.location.href = `/api/project/export-package?includeHistory=${incHist}&bundleLibrary=${incLib}`;
-    hooks.showToast('正在打包跨设备 .lppt 工程包（发到另一台设备可用 Skill 直接打开）', 3200);
+    try {
+      await downloadProject(hooks.getDeck(),'project/export-package?includeHistory='+incHist+'&bundleLibrary='+incLib);
+      hooks.showToast('工程包已生成，包含当前编辑内容和所选依赖',3200);
+    } catch(err) { hooks.showToast(err.message); }
   });
 
   const pkgInput = document.getElementById('fvPkgFileInput');
@@ -522,7 +610,7 @@ export function initFileVersionCenter(hooks) {
     }
     try {
       const buf = await file.arrayBuffer();
-      const r = await fetch('/api/project/inspect-package', {
+      const r = await fetch('api/project/inspect-package', {
         method: 'POST',
         headers: { 'Content-Type': 'application/octet-stream' },
         body: buf,
@@ -534,6 +622,7 @@ export function initFileVersionCenter(hooks) {
         pkgPreview.innerHTML = `
           <div class="fv-pkg-ok">
             <strong>✓ 识别为标准工程包：${esc(p.title)}</strong>
+            <span>校验等级 ${p.integrity==='full'?'正文和全部归档文件':p.integrity==='deck-only'?'旧包，仅正文':'旧包，无校验值'}</span>
             <span>格式 ${esc(p.format)} v${esc(p.schemaVersion)} · ${p.slideCount} 页 · ${esc(p.exportedVersion)} · ${p.assetCount} 图 + ${p.bundledLibraryCount} 库素材 + ${p.historyCount} 条历史版本</span>
           </div>`;
       }
@@ -561,31 +650,24 @@ export function initFileVersionCenter(hooks) {
 
   async function commitOpenPkg(mode) {
     if (!pendingPkgFile) return;
-    await hooks.flushSave();
+    if (!await ready()) return;
+    if(mode==='replace' && !confirm('用这个工程包替换当前工程？原工程会先备份，并生成可恢复的保护点。')) return;
     const buf = await pendingPkgFile.arrayBuffer();
-    const r = await fetch(`/api/project/open-package?mode=${encodeURIComponent(mode)}`, {
+    const r = await commitRequest(`api/project/open-package?mode=${encodeURIComponent(mode)}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/octet-stream' },
       body: buf,
     });
     const j = await r.json();
     if (j.ok && j.deck) {
-      hooks.replaceDeck(j.deck);
-      cachedInfo = j.info;
-      updateTopVersionBadge(j.info);
-      pendingPkgFile = null;
-      if (pkgPreview) pkgPreview.style.display = 'none';
-      if (btnOpenNew) btnOpenNew.disabled = true;
-      if (btnOpenReplace) btnOpenReplace.disabled = true;
-      modal.classList.remove('open');
-      hooks.showToast(`已打开跨设备工程「${j.info?.manifest?.title || '方案'}」（恢复 ${j.restoredHistory || 0} 条版本记录）`, 3600);
+      await enterWorkspace(r);
     } else {
       hooks.showToast(`打开失败：${j.error || ''}`, 3200);
     }
   }
 
-  btnOpenNew?.addEventListener('click', () => commitOpenPkg('new'));
-  btnOpenReplace?.addEventListener('click', () => commitOpenPkg('replace'));
+  btnOpenNew?.addEventListener('click', attempt(() => commitOpenPkg('new')));
+  btnOpenReplace?.addEventListener('click', attempt(() => commitOpenPkg('replace')));
 
   // 初始化静默拉取项目信息同步版本号
   fetchInfo().catch(() => {});

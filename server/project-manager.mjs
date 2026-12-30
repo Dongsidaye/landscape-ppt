@@ -23,6 +23,7 @@
         对目标设备缺失的 library 素材自动重映射至本地 assets/，确保 0 破图、版本记录 100% 延续！
    ========================================================================== */
 
+import { atomicJson, storeAsset, safeChild, validatePackage } from './asset-store.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -49,7 +50,7 @@ function sanitizeFileSlug(name, fallback = 'landscape-project') {
     .replace(/\s+/g, '_')
     .replace(/^_+|_+$/g, '')
     .slice(0, 64);
-  return s || fallback;
+  return !s || s.startsWith('.') ? fallback : s;
 }
 
 function nowStamp() {
@@ -95,6 +96,7 @@ function getPaths(deckDir) {
     deckJson: path.join(root, 'deck.json'),
     manifestJson: path.join(root, 'manifest.json'),
     assetsDir: path.join(root, 'assets'),
+    linksDir: path.join(root, 'links'),
     exportsDir: path.join(root, 'exports'),
     backupsDir: path.join(root, 'backups'),
     snapshotsDir: path.join(root, 'snapshots'),
@@ -107,6 +109,7 @@ function getPaths(deckDir) {
 export function ensureProjectScaffold(deckDir, libraryDir = DEFAULT_LIBRARY_DIR) {
   const p = getPaths(deckDir);
   fs.mkdirSync(p.assetsDir, { recursive: true });
+  fs.mkdirSync(p.linksDir, { recursive: true });
   fs.mkdirSync(p.exportsDir, { recursive: true });
   fs.mkdirSync(p.backupsDir, { recursive: true });
   fs.mkdirSync(p.snapshotsDir, { recursive: true });
@@ -118,7 +121,7 @@ export function ensureProjectScaffold(deckDir, libraryDir = DEFAULT_LIBRARY_DIR)
     fs.writeFileSync(p.deckJson, JSON.stringify(initDeck, null, 2), 'utf-8');
   }
   const deck = readDeck(p.root);
-  syncManifest(p.root, deck);
+  if(!readManifest(p.root)) syncManifest(p.root, deck);
   syncVersionsIndex(p.root);
   recordRecentProject(p.root, deck, libraryDir);
   return p;
@@ -132,11 +135,10 @@ export function readDeck(deckDir) {
 export function writeDeckAtomic(deckDir, deck) {
   const p = getPaths(deckDir);
   fs.mkdirSync(p.root, { recursive: true });
-  const raw = JSON.stringify(deck, null, 2);
-  const tmp = `${p.deckJson}.tmp.${process.pid}.${Date.now().toString(36)}`;
-  fs.writeFileSync(tmp, raw, 'utf-8');
-  fs.renameSync(tmp, p.deckJson);
-  return raw;
+  if (!Array.isArray(deck?.slides) || deck.slides.some(slide=>!slide?.type || typeof slide.type!=='string'))
+    throw Object.assign(new Error('页面数据无效，工程未写入'),{status:422});
+  atomicJson(p.deckJson,deck);
+  return JSON.stringify(deck,null,2);
 }
 
 // ---------- 工程规范清单 manifest.json ----------
@@ -148,7 +150,7 @@ export function readManifest(deckDir) {
   return null;
 }
 
-export function syncManifest(deckDir, deck = null, extra = {}) {
+function buildManifest(deckDir, deck = null, extra = {}) {
   const p = getPaths(deckDir);
   const d = deck || (fs.existsSync(p.deckJson) ? readDeck(p.root) : null);
   const prev = readManifest(p.root) || {};
@@ -173,7 +175,12 @@ export function syncManifest(deckDir, deck = null, extra = {}) {
     savedByPlatform: `${process.platform}/${os.arch()}`,
     ...extra,
   };
-  fs.writeFileSync(p.manifestJson, JSON.stringify(manifest, null, 2), 'utf-8');
+  return manifest;
+}
+
+export function syncManifest(deckDir, deck = null, extra = {}) {
+  const manifest=buildManifest(deckDir,deck,extra);
+  atomicJson(getPaths(deckDir).manifestJson,manifest);
   return manifest;
 }
 
@@ -201,7 +208,7 @@ export function recordRecentProject(deckDir, deck = null, libraryDir = DEFAULT_L
       openedAt: new Date().toISOString(),
     });
     fs.mkdirSync(path.dirname(fp), { recursive: true });
-    fs.writeFileSync(fp, JSON.stringify(list.slice(0, 16), null, 2), 'utf-8');
+    atomicJson(fp,list.slice(0,16));
   } catch (_) {}
 }
 
@@ -289,17 +296,20 @@ function readVersionsIndexRaw(deckDir) {
 function writeVersionsIndexRaw(deckDir, list) {
   const p = getPaths(deckDir);
   fs.mkdirSync(p.historyDir, { recursive: true });
-  fs.writeFileSync(p.versionsJson, JSON.stringify({
+  atomicJson(p.versionsJson, {
     schemaVersion: PACKAGE_SCHEMA_VERSION,
     updatedAt: new Date().toISOString(),
     versions: list,
-  }, null, 2), 'utf-8');
+  });
 }
 
-export function syncVersionsIndex(deckDir) {
+export function syncVersionsIndex(deckDir, {readOnly=false}={}) {
   const p = getPaths(deckDir);
-  fs.mkdirSync(p.snapshotsDir, { recursive: true });
-  fs.mkdirSync(p.historyDir, { recursive: true });
+  if (!readOnly) {
+    fs.mkdirSync(p.snapshotsDir, { recursive: true });
+    fs.mkdirSync(p.historyDir, { recursive: true });
+  }
+  if (!fs.existsSync(p.snapshotsDir)) return [];
   const existing = readVersionsIndexRaw(p.root);
   const byId = new Map(existing.map((v) => [v.id, v]));
   const diskFiles = fs.readdirSync(p.snapshotsDir).filter((f) => f.endsWith('.json'));
@@ -323,9 +333,9 @@ export function syncVersionsIndex(deckDir) {
       const seq = nextNum++;
       synced.push({
         id: rec.id || id,
-        seq,
-        versionTag: kind === 'manual' ? `V${seq}` : (kind === 'auto' ? '自动' : (kind === 'backup' ? '备份' : '保护点')),
-        kind,
+        seq: rec.seq || seq,
+        versionTag: rec.versionTag || (kind === 'manual' ? `V${seq}` : (kind === 'auto' ? '自动' : (kind === 'backup' ? '备份' : '保护点'))),
+        kind: rec.kind || kind,
         name: rec.name || f,
         note: rec.note || '',
         savedAt: rec.savedAt || st.mtime.toISOString(),
@@ -340,7 +350,7 @@ export function syncVersionsIndex(deckDir) {
   }
 
   synced.sort((a, b) => String(b.savedAt || '').localeCompare(String(a.savedAt || '')));
-  writeVersionsIndexRaw(p.root, synced);
+  if (!readOnly && JSON.stringify(existing)!==JSON.stringify(synced)) writeVersionsIndexRaw(p.root, synced);
   return synced;
 }
 
@@ -482,7 +492,7 @@ export function updateVersionMeta(deckDir, id, patch = {}) {
       rec.name = item.name;
       rec.note = item.note;
       rec.pinned = item.pinned;
-      fs.writeFileSync(fp, JSON.stringify(rec, null, 2), 'utf-8');
+      atomicJson(fp,rec);
     } catch (_) {}
   }
   return item;
@@ -534,7 +544,8 @@ export function diffVersionAgainstCurrent(deckDir, id) {
 // ---------- 收集 deck.json 中引用的全部资源路径 ----------
 function collectReferencedPaths(obj, out = new Set()) {
   if (typeof obj === 'string') {
-    if (obj.startsWith('assets/') || obj.startsWith('library/')) out.add(obj);
+    const clean = obj.split('?')[0].split('#')[0];
+    if (clean.startsWith('assets/') || clean.startsWith('links/') || clean.startsWith('library/')) out.add(clean);
     return out;
   }
   if (Array.isArray(obj)) { obj.forEach((v) => collectReferencedPaths(v, out)); return out; }
@@ -560,10 +571,11 @@ export async function buildPortablePackageBuffer(deckDir, {
   libraryDir = DEFAULT_LIBRARY_DIR,
   includeHistory = true,
   bundleLibraryDeps = true,
+  deckOverride = null,
   versionId = '',
 } = {}) {
   const p = getPaths(deckDir);
-  let targetDeck = readDeck(p.root);
+  let targetDeck = deckOverride || readDeck(p.root);
   let versionTag = readManifest(p.root)?.currentVersion || 'V1';
   if (versionId) {
     const rec = loadVersionRecord(p.root, versionId);
@@ -578,49 +590,56 @@ export async function buildPortablePackageBuffer(deckDir, {
   zip.file('deck.json', deckRaw);
   checksums['deck.json'] = `sha256:${sha256(deckRaw)}`;
 
-  // 1) 打包项目 assets/ 全部资源（保证当前页、历史旧图、专属风格底图 100% 便携）
+  // 1) 打包项目 assets/ 与 links/ 全部资源（保证当前页、历史旧图、链接图与 links/manifest.json 100% 便携）
   let assetCount = 0;
-  if (fs.existsSync(p.assetsDir)) {
-    const walkAssets = (dir, relBase = '') => {
+  let linkCount = 0;
+  const packSubDir = (rootDir, prefix, onFile) => {
+    if (!fs.existsSync(rootDir)) return;
+    const walk = (dir, relBase = '') => {
       for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (ent.name.startsWith('.')) continue;
         const full = path.join(dir, ent.name);
         const rel = relBase ? `${relBase}/${ent.name}` : ent.name;
-        if (ent.isDirectory()) walkAssets(full, rel);
+        if (ent.isDirectory()) walk(full, rel);
         else if (ent.isFile()) {
-          zip.file(`assets/${rel}`, fs.readFileSync(full));
-          assetCount++;
+          zip.file(`${prefix}/${rel}`, fs.readFileSync(full));
+          onFile();
         }
       }
     };
-    walkAssets(p.assetsDir);
-  }
+    walk(rootDir);
+  };
+  packSubDir(p.assetsDir, 'assets', () => { assetCount++; });
+  packSubDir(p.linksDir, 'links', () => { linkCount++; });
 
-  // 2) 自动扫描并内嵌被引用的 library/... 资源至 bundled-library/（跨设备零缺图关键！）
+  // Validate the same set of references that import will need, including
+  // historical slides. Never create/update the source index during a download.
+  const versions = includeHistory && !versionId ? syncVersionsIndex(p.root,{readOnly:true}) : [];
+  const refs = collectReferencedPaths(targetDeck);
+  for (const v of versions) {
+    safeChild(p.root,'snapshots/'+v.id+'.json');
+    const rec = loadVersionRecord(p.root, v.id);
+    if (!rec?.deck) throw Object.assign(new Error('无法读取历史版本 '+v.id),{status:422});
+    collectReferencedPaths(rec.deck, refs);
+  }
   let bundledLibCount = 0;
-  if (bundleLibraryDeps) {
-    const refs = collectReferencedPaths(targetDeck);
-    // 若包含历史版本，把历史版本里引用的 library 路径也一并收集
-    if (includeHistory && !versionId) {
-      for (const v of syncVersionsIndex(p.root)) {
-        const rec = loadVersionRecord(p.root, v.id);
-        if (rec?.deck) collectReferencedPaths(rec.deck, refs);
-      }
-    }
-    for (const ref of refs) {
-      if (!ref.startsWith('library/')) continue;
+  for (const ref of refs) {
+    if (ref.startsWith('assets/') || ref.startsWith('links/')) {
+      if (zip.file(ref)) continue;
+    } else {
+      if (!bundleLibraryDeps) continue;
       const abs = resolveAssetFilePath(ref, p.root, libraryDir);
-      if (abs && fs.existsSync(abs) && fs.statSync(abs).isFile()) {
-        const relInsideLib = ref.slice('library/'.length);
-        zip.file(`bundled-library/${relInsideLib}`, fs.readFileSync(abs));
+      if (abs) {
+        zip.file('bundled-library/'+ref.slice('library/'.length), fs.readFileSync(abs));
         bundledLibCount++;
+        continue;
       }
     }
+    throw Object.assign(new Error('工程包缺少引用素材 '+ref+'，请补齐或检查历史版本'),{status:422});
   }
 
-  // 3) 打包完整多版本记录 (history/versions.json + history/snapshots/)
   let historyCount = 0;
   if (includeHistory && !versionId) {
-    const versions = syncVersionsIndex(p.root);
     zip.file('history/versions.json', JSON.stringify({
       schemaVersion: PACKAGE_SCHEMA_VERSION,
       exportedAt: new Date().toISOString(),
@@ -636,7 +655,10 @@ export async function buildPortablePackageBuffer(deckDir, {
   }
 
   // 4) 写入跨设备识别清单 manifest.json 与说明文件
-  const baseManifest = syncManifest(p.root, targetDeck);
+  for (const f of Object.values(zip.files)) {
+    if (!f.dir) checksums[f.name]='sha256:'+sha256(await f.async('nodebuffer'));
+  }
+  const baseManifest = buildManifest(p.root, targetDeck);
   const pkgManifest = {
     ...baseManifest,
     format: PACKAGE_FORMAT,
@@ -648,8 +670,9 @@ export async function buildPortablePackageBuffer(deckDir, {
     includesHistory: includeHistory && !versionId,
     historyCount,
     assetCount,
+    linkCount,
     bundledLibraryCount: bundledLibCount,
-    checksums,
+    integrity: 'all-v1', checksums,
   };
   zip.file('manifest.json', JSON.stringify(pkgManifest, null, 2));
   zip.file('README_OPEN_WITH_SKILL.txt', [
@@ -676,19 +699,12 @@ export async function buildPortablePackageBuffer(deckDir, {
 // ---------- 跨设备便携工程包 (.lppt / .zip) 识别与解压打开 ----------
 export async function inspectPortablePackage(buf) {
   const zip = await JSZip.loadAsync(buf);
-  const deckEntry = zip.file('deck.json');
-  if (!deckEntry) throw new Error('无效的工程包：缺少 deck.json');
-  const deck = JSON.parse(await deckEntry.async('string'));
-  let manifest = null;
-  const mEntry = zip.file('manifest.json');
-  if (mEntry) {
-    try { manifest = JSON.parse(await mEntry.async('string')); } catch (_) {}
-  }
+  const {deck,manifest,integrity} = await validatePackage(zip);
   const historyFiles = Object.keys(zip.files).filter((k) => k.startsWith('history/snapshots/') && k.endsWith('.json'));
   const assetFiles = Object.keys(zip.files).filter((k) => k.startsWith('assets/') && !zip.files[k].dir);
   const libFiles = Object.keys(zip.files).filter((k) => k.startsWith('bundled-library/') && !zip.files[k].dir);
   return {
-    valid: true,
+    valid: true, integrity,
     format: manifest?.format || 'legacy-zip',
     schemaVersion: manifest?.schemaVersion || '0.9',
     title: manifest?.title || deck?.meta?.title || '导入景观方案',
@@ -707,108 +723,151 @@ export async function unpackPortablePackage(buf, targetDir, {
   backupExisting = true,
 } = {}) {
   const zip = await JSZip.loadAsync(buf);
-  const deckEntry = zip.file('deck.json');
-  if (!deckEntry) throw new Error('无效的 .lppt 工程包：缺少 deck.json');
-
+  const {deck,integrity} = await validatePackage(zip);
   const p = getPaths(targetDir);
-  if (backupExisting && fs.existsSync(p.deckJson)) {
-    const curDeck = readDeck(p.root);
-    createVersion(p.root, curDeck, {
-      name: '导入 .lppt 包前自动保护',
-      note: '系统在导入跨设备工程包前自动创建的回滚点',
-      kind: 'pre-restore',
-    });
-  }
-
-  fs.mkdirSync(p.assetsDir, { recursive: true });
-  fs.mkdirSync(p.exportsDir, { recursive: true });
-  fs.mkdirSync(p.backupsDir, { recursive: true });
-  fs.mkdirSync(p.snapshotsDir, { recursive: true });
-  fs.mkdirSync(p.historyDir, { recursive: true });
-
-  // 1) 解压项目 assets/
-  for (const [entryName, fileObj] of Object.entries(zip.files)) {
-    if (fileObj.dir) continue;
-    if (entryName.startsWith('assets/')) {
-      const rel = entryName.slice('assets/'.length);
-      if (!rel || rel.includes('..') || path.isAbsolute(rel)) continue;
-      const outPath = path.join(p.assetsDir, rel);
-      fs.mkdirSync(path.dirname(outPath), { recursive: true });
-      fs.writeFileSync(outPath, await fileObj.async('nodebuffer'));
+  const replacing = fs.existsSync(p.deckJson);
+  if (replacing && !backupExisting) throw new Error('目标工程已存在');
+  if (!backupExisting) {
+    fs.mkdirSync(path.dirname(p.root),{recursive:true});
+    fs.mkdirSync(p.root);
+  } else fs.mkdirSync(p.root,{recursive:true});
+  const stage = fs.mkdtempSync(path.join(p.root,'.incoming-'));
+  const media = [], linkMedia = [], snapshots = [], written=[];
+  let assetManifest, linksManifest, backup, remappedLibraryAssets=0;
+  const remap=new Map();
+  try {
+    // Finish decompression and validation before touching any existing project file.
+    for (const entry of Object.values(zip.files)) {
+      if (entry.dir) continue;
+      const name=entry.name;
+      if (/^(history\/)?snapshots\/[^/]+\.json$/.test(name)) {
+        const rec=JSON.parse(await entry.async('string'));
+        if (!Array.isArray(rec?.deck?.slides)) throw new Error('无效的历史快照');
+        snapshots.push({rec,id:path.basename(name,'.json')});
+      } else if (name==='assets/manifest.json') {
+        const m=JSON.parse(await entry.async('string'));
+        assetManifest=Array.isArray(m)?m:m.assets;
+        if (!Array.isArray(assetManifest)) throw new Error('无效的图片来源清单');
+      } else if (name==='links/manifest.json') {
+        const lm=JSON.parse(await entry.async('string'));
+        if (!lm || typeof lm !== 'object') throw new Error('无效的链接清单');
+        linksManifest=lm;
+      } else if (name.startsWith('links/')) {
+        safeChild(p.root, name);
+        const tmp=path.join(stage,'link_'+String(linkMedia.length));
+        fs.writeFileSync(tmp,await entry.async('nodebuffer'),{flag:'wx'});
+        linkMedia.push({ref:name,tmp});
+      } else if (/^(assets|bundled-library)\//.test(name)) {
+        const fromLib=name.startsWith('bundled-library/');
+        const ref=fromLib ? name.replace('bundled-library/','library/') : name;
+        const preferred=fromLib ? name.replace('bundled-library/','assets/_bundled_lib/') : name;
+        safeChild(p.root,preferred);
+        const tmp=path.join(stage,String(media.length));
+        fs.writeFileSync(tmp,await entry.async('nodebuffer'),{flag:'wx'});
+        media.push({fromLib,ref,preferred,tmp});
+      }
     }
-  }
-
-  // 2) 解压 bundled-library/：若本机 libraryDir 缺少该素材，自动落盘到 assets/_bundled_lib/... 并重映射路径实现 0 破图！
-  const libRemap = new Map();
-  for (const [entryName, fileObj] of Object.entries(zip.files)) {
-    if (fileObj.dir || !entryName.startsWith('bundled-library/')) continue;
-    const rel = entryName.slice('bundled-library/'.length);
-    if (!rel || rel.includes('..') || path.isAbsolute(rel)) continue;
-    const origRef = `library/${rel}`;
-    const existingLocal = resolveAssetFilePath(origRef, p.root, libraryDir);
-    if (!existingLocal || !fs.existsSync(existingLocal)) {
-      const fallbackRel = `assets/_bundled_lib/${rel}`;
-      const outPath = path.join(p.root, fallbackRel);
-      fs.mkdirSync(path.dirname(outPath), { recursive: true });
-      fs.writeFileSync(outPath, await fileObj.async('nodebuffer'));
-      libRemap.set(origRef, fallbackRel);
+    const refs=collectReferencedPaths(deck);
+    for(const {rec} of snapshots) collectReferencedPaths(rec.deck,refs);
+    const included=new Set([...media.map(m=>m.ref), ...linkMedia.map(m=>m.ref)]);
+    for (const ref of refs) {
+      if ((ref.startsWith('assets/') || ref.startsWith('links/')) && !included.has(ref)) throw new Error('工程包内缺少素材 '+ref);
+      if (ref.startsWith('library/') && !included.has(ref) && !resolveAssetFilePath(ref,p.root,libraryDir))
+        throw new Error('本机与包内均缺少公共素材 '+ref);
     }
-  }
-
-  const remapFn = (val) => (libRemap.has(val) ? libRemap.get(val) : val);
-
-  // 3) 写入 deck.json（如有缺失库素材自动重映射）
-  const rawDeck = JSON.parse(await deckEntry.async('string'));
-  const finalDeck = libRemap.size ? rewritePaths(rawDeck, remapFn) : rawDeck;
-  writeDeckAtomic(p.root, finalDeck);
-
-  // 4) 恢复多版本历史记录 (history/snapshots/*.json & history/versions.json)
-  let restoredHistory = 0;
-  for (const [entryName, fileObj] of Object.entries(zip.files)) {
-    if (fileObj.dir) continue;
-    if ((entryName.startsWith('history/snapshots/') || entryName.startsWith('snapshots/')) && entryName.endsWith('.json')) {
-      const base = path.basename(entryName);
-      const outPath = path.join(p.snapshotsDir, base);
-      const content = await fileObj.async('string');
-      if (libRemap.size) {
-        try {
-          const parsed = JSON.parse(content);
-          if (parsed.deck) parsed.deck = rewritePaths(parsed.deck, remapFn);
-          fs.writeFileSync(outPath, JSON.stringify(parsed, null, 2), 'utf-8');
-        } catch (_) {
-          fs.writeFileSync(outPath, content, 'utf-8');
+    for (const dir of ['assets','links','exports','backups','snapshots','history']) fs.mkdirSync(safeChild(p.root,dir),{recursive:true});
+    if (replacing) {
+      const old = readDeck(p.root);
+      const full = await buildPortablePackageBuffer(p.root,{libraryDir,includeHistory:true});
+      backup=path.join(p.backupsDir,'before-import-'+crypto.randomUUID()+'.lppt');
+      fs.writeFileSync(backup,full.buffer,{flag:'wx'});
+      createVersion(p.root,old,{name:'导入 .lppt 包前自动保护',kind:'pre-restore',note:path.basename(backup)});
+    }
+    const rewrite = obj=>rewritePaths(obj,s=>remap.get(s)||s);
+    for(const {fromLib,ref,preferred,tmp} of media) {
+      const data=fs.readFileSync(tmp);
+      if (fromLib) {
+        const existing=resolveAssetFilePath(ref,p.root,libraryDir);
+        if(existing && sha256(fs.readFileSync(existing))===sha256(data)) continue;
+        remappedLibraryAssets++;
+      }
+      const result=storeAsset(p.root,data,preferred,{preserveName:true});
+      if (result.created) written.push(path.join(p.root,result.src));
+      remap.set(ref,result.src);
+    }
+    for (const { ref, tmp } of linkMedia) {
+      const data = fs.readFileSync(tmp);
+      let destRel = ref;
+      let destAbs = safeChild(p.root, destRel);
+      if (fs.existsSync(destAbs)) {
+        if (sha256(fs.readFileSync(destAbs)) !== sha256(data)) {
+          const ext = path.extname(ref);
+          const stem = ref.slice(0, -ext.length || undefined);
+          let n = 2;
+          do {
+            destRel = `${stem}_${n++}${ext}`;
+            destAbs = safeChild(p.root, destRel);
+          } while (fs.existsSync(destAbs));
+          fs.mkdirSync(path.dirname(destAbs), { recursive: true });
+          fs.writeFileSync(destAbs, data, { flag: 'wx' });
+          written.push(destAbs);
         }
       } else {
-        fs.writeFileSync(outPath, content, 'utf-8');
+        fs.mkdirSync(path.dirname(destAbs), { recursive: true });
+        fs.writeFileSync(destAbs, data, { flag: 'wx' });
+        written.push(destAbs);
       }
-      restoredHistory++;
+      remap.set(ref, destRel);
     }
-  }
-  const versionsEntry = zip.file('history/versions.json');
-  if (versionsEntry) {
-    try {
-      const vParsed = JSON.parse(await versionsEntry.async('string'));
-      const incoming = Array.isArray(vParsed?.versions) ? vParsed.versions : (Array.isArray(vParsed) ? vParsed : []);
-      const curList = readVersionsIndexRaw(p.root);
-      const merged = new Map(curList.map((x) => [x.id, x]));
-      incoming.forEach((x) => { if (x?.id && !merged.has(x.id)) merged.set(x.id, x); });
-      writeVersionsIndexRaw(p.root, [...merged.values()]);
-    } catch (_) {}
-  }
-
-  const manifest = syncManifest(p.root, finalDeck, { importedFromPackageAt: new Date().toISOString() });
-  syncVersionsIndex(p.root);
-  recordRecentProject(p.root, finalDeck, libraryDir);
-  return {
-    deckDir: p.root,
-    deck: finalDeck,
-    manifest,
-    restoredHistory,
-    remappedLibraryAssets: libRemap.size,
-  };
+    if (linksManifest) {
+      const lmFile = safeChild(p.root, 'links/manifest.json');
+      const existingLm = fs.existsSync(lmFile) ? (() => { try { return JSON.parse(fs.readFileSync(lmFile, 'utf8')); } catch { return null; } })() : null;
+      const bySrc = new Map();
+      const prevArr = Array.isArray(existingLm?.items) ? existingLm.items : [];
+      for (const item of prevArr) if (item?.projectSrc) bySrc.set(item.projectSrc, item);
+      const nextArr = Array.isArray(linksManifest.items) ? linksManifest.items : [];
+      for (const item of nextArr) {
+        if (!item?.projectSrc) continue;
+        const nextKey = remap.get(item.projectSrc) || item.projectSrc;
+        bySrc.set(nextKey, {
+          ...item,
+          projectSrc: nextKey,
+          previousArchiveSrc: item.previousArchiveSrc ? (remap.get(item.previousArchiveSrc) || item.previousArchiveSrc) : '',
+        });
+      }
+      atomicJson(lmFile, {
+        schemaVersion: 1,
+        autoUpdate: linksManifest.autoUpdate !== false,
+        items: [...bySrc.values()],
+      });
+    }
+    for (const {id,rec} of snapshots) {
+      const key=fs.existsSync(safeChild(p.root,'snapshots/'+id+'.json')) ? 'import_'+crypto.randomUUID() : id;
+      const file=safeChild(p.root,'snapshots/'+key+'.json');
+      const next=rewrite(rec.deck);
+      fs.writeFileSync(file,JSON.stringify({...rec,id:key,deck:next,deckHash:sha256(JSON.stringify(next)).slice(0,12)},null,2),{flag:'wx'});
+      written.push(file);
+    }
+    if (assetManifest) {
+      const file=safeChild(p.root,'assets/manifest.json');
+      const before=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):[];
+      const records=Array.isArray(before)?before:before.assets;
+      records.push(...rewrite(assetManifest));
+      atomicJson(file,before);
+    }
+    const finalDeck=rewrite(deck);
+    syncVersionsIndex(p.root);
+    writeDeckAtomic(p.root,finalDeck);
+    written.length=0;
+    const manifest=syncManifest(p.root,finalDeck,{importedFromPackageAt:new Date().toISOString()});
+    recordRecentProject(p.root,finalDeck,libraryDir);
+    return {deckDir:p.root,deck:finalDeck,manifest,restoredHistory:snapshots.length,remappedLibraryAssets,integrity,backup};
+  } catch(err) {
+    for (const f of written) fs.rmSync(f,{force:true});
+    throw err;
+  } finally { fs.rmSync(stage,{recursive:true,force:true}); }
 }
 
-// ---------- 本地备份列表 & 一键本地备份 ----------
 export function listBackups(deckDir) {
   const p = getPaths(deckDir);
   if (!fs.existsSync(p.backupsDir)) return [];
@@ -835,17 +894,18 @@ export async function createLocalBackup(deckDir, {
   const p = getPaths(deckDir);
   fs.mkdirSync(p.backupsDir, { recursive: true });
   const deck = readDeck(p.root);
+  const pkg = await buildPortablePackageBuffer(p.root, { libraryDir, includeHistory, bundleLibraryDeps: true });
+  const safeLabel = label ? `_${sanitizeFileSlug(label)}` : '';
+  const slug = sanitizeFileSlug(deck?.meta?.title || path.basename(p.root), 'landscape-deck');
+  const fileName = `${slug}${safeLabel}_backup_${nowStamp()}_${crypto.randomUUID().slice(0,8)}.lppt`;
+  const outPath = path.join(p.backupsDir, fileName);
+  // A failed build or disk write must never claim a successful backup.
+  fs.writeFileSync(outPath, pkg.buffer, {flag:'wx'});
   const ver = createVersion(p.root, deck, {
     name: label ? `本地备份 · ${label}` : `本地备份 (${nowStamp()})`,
     note: '同步生成了本地 .lppt 离线备份包',
     kind: 'backup',
   });
-  const pkg = await buildPortablePackageBuffer(p.root, { libraryDir, includeHistory, bundleLibraryDeps: true });
-  const safeLabel = label ? `_${sanitizeFileSlug(label)}` : '';
-  const slug = sanitizeFileSlug(deck?.meta?.title || path.basename(p.root), 'landscape-deck');
-  const fileName = `${slug}${safeLabel}_backup_${nowStamp()}.lppt`;
-  const outPath = path.join(p.backupsDir, fileName);
-  fs.writeFileSync(outPath, pkg.buffer);
   return {
     fileName,
     path: outPath,
@@ -887,10 +947,16 @@ export function cloneProjectDirectory(srcDeckDir, {
   if (fs.existsSync(destDir)) {
     destDir = path.join(parent, `${folderBase}_${nowStamp()}`);
   }
-  fs.mkdirSync(destDir, { recursive: true });
+  fs.mkdirSync(parent,{recursive:true});
+  try { fs.mkdirSync(destDir); }
+  catch(e) {
+    if(e.code!=='EEXIST') throw e;
+    destDir=fs.mkdtempSync(path.join(parent,folderBase+'_'));
+  }
 
-  // 深拷贝 assets / snapshots / history（排除 .import_cache 与旧 exports）
+  // 深拷贝 assets / links / snapshots / history（排除 .import_cache 与旧 exports）
   copyDirRecursive(src.assetsDir, path.join(destDir, 'assets'));
+  copyDirRecursive(src.linksDir, path.join(destDir, 'links'));
   copyDirRecursive(src.snapshotsDir, path.join(destDir, 'snapshots'));
   copyDirRecursive(src.historyDir, path.join(destDir, 'history'));
   fs.mkdirSync(path.join(destDir, 'exports'), { recursive: true });
@@ -923,7 +989,7 @@ export function cloneProjectDirectory(srcDeckDir, {
 export function getProjectInfo(deckDir, libraryDir = DEFAULT_LIBRARY_DIR) {
   const p = getPaths(deckDir);
   const deck = readDeck(p.root);
-  const manifest = syncManifest(p.root, deck);
+  const manifest = readManifest(p.root) || buildManifest(p.root,deck);
   const assets = dirStats(p.assetsDir);
   const versions = syncVersionsIndex(p.root);
   const backups = listBackups(p.root);

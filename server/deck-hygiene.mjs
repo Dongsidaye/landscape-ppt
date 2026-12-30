@@ -1,3 +1,4 @@
+import { activeRefs } from './asset-leases.mjs';
 /* ==========================================================================
    工程健康度与资产瘦身模块 (server/deck-hygiene.mjs)
    1. 乐观锁版本指纹 computeDeckRevision：防止浏览器多标签页并发保存静默覆盖
@@ -7,17 +8,19 @@
       严格防止路径遍历越权
    ========================================================================== */
 
+import { safeChild } from './asset-store.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-export function computeDeckRevisionFromRaw(rawText) {
-  return crypto.createHash('sha256').update(String(rawText || ''), 'utf8').digest('hex').slice(0, 16);
+export function computeDeckRevisionFromRaw(rawText, file = '') {
+  const identity = file ? fs.realpathSync(path.dirname(file)) : '';
+  return crypto.createHash('sha256').update(identity).update('\0').update(String(rawText || ''), 'utf8').digest('hex').slice(0,32);
 }
 
 export function computeDeckRevision(deckJsonPath) {
   if (!fs.existsSync(deckJsonPath)) return '';
-  return computeDeckRevisionFromRaw(fs.readFileSync(deckJsonPath, 'utf8'));
+  return computeDeckRevisionFromRaw(fs.readFileSync(deckJsonPath, 'utf8'), deckJsonPath);
 }
 
 function collectAssetRefs(obj, out = new Set()) {
@@ -53,14 +56,22 @@ function walkAssetFiles(assetsDir, prefix = 'assets', out = []) {
   return out;
 }
 
-export function scanOrphanAssets(deckDir) {
+export function scanOrphanAssets(deckDir, protectedRefs=[]) {
   const absDeckDir = path.resolve(deckDir);
   const deckPath = path.join(absDeckDir, 'deck.json');
   const assetsDir = path.join(absDeckDir, 'assets');
   const currentDeck = fs.existsSync(deckPath) ? JSON.parse(fs.readFileSync(deckPath, 'utf8')) : {};
 
   const currentRefs = collectAssetRefs(currentDeck, new Set());
+  collectAssetRefs(protectedRefs,currentRefs);
+  collectAssetRefs(activeRefs(absDeckDir),currentRefs);
   const historyRefs = new Set();
+  const assetsStat = fs.lstatSync(assetsDir, { throwIfNoEntry: false });
+  if (assetsStat?.isSymbolicLink()) throw new Error('素材目录不允许链接');
+  // assets/manifest.json is an append-only provenance audit log, NOT a GC root:
+  // replaced or undone AI assets must remain eligible for safe trash cleanup
+  // unless still referenced by deck.json, snapshots, or active window leases.
+
 
   // Protect all assets referenced in history/snapshots/*.json and legacy snapshots/*.json
   for (const snapDir of [path.join(absDeckDir, 'history', 'snapshots'), path.join(absDeckDir, 'snapshots')]) {
@@ -70,7 +81,7 @@ export function scanOrphanAssets(deckDir) {
       try {
         const snap = JSON.parse(fs.readFileSync(path.join(snapDir, name), 'utf8'));
         collectAssetRefs(snap, historyRefs);
-      } catch (_) {}
+      } catch { throw new Error("历史快照无法读取，已停止清理"); }
     }
   }
 
@@ -89,7 +100,8 @@ export function scanOrphanAssets(deckDir) {
       historyProtectedCount++;
       historyProtectedBytes += f.size;
     } else {
-      orphans.push({ relPath: f.relPath, size: f.size, mtime: f.mtime });
+      const fingerprint=crypto.createHash('sha256').update(fs.readFileSync(f.absPath)).digest('hex');
+      orphans.push({relPath:f.relPath,size:f.size,mtime:f.mtime,fingerprint});
     }
   }
 
@@ -99,6 +111,7 @@ export function scanOrphanAssets(deckDir) {
   return {
     ok: true,
     totalAssets: allFiles.length,
+    canRestore: !!latestTrash(absDeckDir),
     totalBytes,
     usedCount: allFiles.length - historyProtectedCount - orphans.length,
     usedBytes,
@@ -110,19 +123,21 @@ export function scanOrphanAssets(deckDir) {
   };
 }
 
-export function cleanOrphanAssets(deckDir, { relPaths = null, permanent = false } = {}) {
+export function cleanOrphanAssets(deckDir, { relPaths = [], protectedRefs = [], permanent = false } = {}) {
   const absDeckDir = fs.realpathSync(path.resolve(deckDir));
-  const assetsRoot = fs.realpathSync(path.join(absDeckDir, 'assets'));
-  const scan = scanOrphanAssets(absDeckDir);
+  const assetsPath = path.join(absDeckDir, 'assets');
+  if (!fs.existsSync(assetsPath)) {
+    return { ok: true, cleanedCount: 0, reclaimedBytes: 0, permanent: !!permanent, trashDir: null, cleaned: [], remainingOrphans: 0 };
+  }
+  const assetsRoot = fs.realpathSync(assetsPath);
+  const scan = scanOrphanAssets(absDeckDir,protectedRefs);
   const orphanMap = new Map(scan.orphans.map((o) => [o.relPath, o]));
 
-  const targets = Array.isArray(relPaths) && relPaths.length
-    ? relPaths.filter((p) => orphanMap.has(p))
-    : scan.orphans.map((o) => o.relPath);
-
-  const trashDir = permanent
-    ? null
-    : path.join(absDeckDir, '.trash-assets', new Date().toISOString().replace(/[:.]/g, '-'));
+  const targets = new Set(relPaths.filter(r=>orphanMap.has(r.relPath) &&
+    orphanMap.get(r.relPath).fingerprint===r.fingerprint && orphanMap.get(r.relPath).mtime===r.mtime).map(r=>r.relPath));
+  const trashRoot=path.join(absDeckDir,'.trash-assets');
+  if (fs.lstatSync(trashRoot,{throwIfNoEntry:false})?.isSymbolicLink()) throw new Error('回收站路径无效');
+  const trashDir=path.join(trashRoot,new Date().toISOString().replace(/[:.]/g,'-')+'-'+crypto.randomUUID());
 
   let cleanedCount = 0;
   let reclaimedBytes = 0;
@@ -158,4 +173,27 @@ export function cleanOrphanAssets(deckDir, { relPaths = null, permanent = false 
     cleaned,
     remainingOrphans: Math.max(0, scan.orphanCount - cleanedCount),
   };
+}
+
+function latestTrash(dir) {
+  const root=path.join(dir,'.trash-assets');
+  if (!fs.existsSync(root) || fs.lstatSync(root).isSymbolicLink()) return null;
+  const last = fs.readdirSync(root,{withFileTypes:true}).filter(e=>e.isDirectory() && /^\d{4}-/.test(e.name))
+    .map(e=>e.name).sort().reverse().find(name=>walkAssetFiles(path.join(root,name)).length);
+  return last && path.join(root,last);
+}
+
+export function restoreTrash(dir) {
+  const from=latestTrash(dir);
+  if (!from) throw new Error('回收站为空');
+  let count=0;
+  for(const f of walkAssetFiles(from)) {
+    const dest=safeChild(dir,f.relPath);
+    if(fs.existsSync(dest)) continue;
+    fs.mkdirSync(path.dirname(dest),{recursive:true});
+    fs.copyFileSync(f.absPath,dest,fs.constants.COPYFILE_EXCL);
+    fs.unlinkSync(f.absPath);
+    count++;
+  }
+  return {ok:true,count};
 }

@@ -15,6 +15,12 @@
   <link rel="stylesheet" href="styles/project-hub.css" />
   <link rel="stylesheet" href="styles/plan-scale.css" />
   <link rel="stylesheet" href="styles/variables-ui.css" />
+  <link rel="stylesheet" href="styles/links-manager.css" />
+  <link rel="stylesheet" href="styles/asset-library.css" />
+  <link rel="stylesheet" href="styles/cad-overlay.css" />
+  <link rel="stylesheet" href="styles/pro-tools.css" />
+  <link rel="stylesheet" href="styles/motion-prism.css" />
+  <link rel="stylesheet" href="styles/workspace.css" />
   <link rel="icon" href="data:," />
 </head>
 <body data-ui-mode="light" data-glass-material="thin">
@@ -26,11 +32,14 @@
   <header class="qa-toolbar">
     <!-- 左岛：定制建筑景观 Logo + 全局皮肤/底图联动 + 呼吸保存指示 -->
     <div class="qa-group qa-capsule">
-      <div class="brand-lockup" title="点击打开方案大厅 · 可视化新建向导 / 跨方案抽页 / 多语言派生">
+      <button type="button" class="brand-lockup" aria-haspopup="dialog" title="点击打开方案大厅 · 可视化新建向导 / 跨方案抽页 / 多语言派生">
         <span id="studioLogoMount"></span>
-        <span class="qa-brand-tag">Landscape Studio ▾</span>
-      </div>
-      <span class="qa-vsep"></span>
+        <span class="workspace-brand"><span>方案 ▾</span><strong id="workspaceTitle">当前工程</strong></span>
+      </button>
+      <button type="button" id="saveStatus" class="save-pill" aria-live="polite">已保存</button>
+      <button type="button" class="qa-btn" id="workspaceMore" aria-expanded="false" aria-controls="workspaceTools">更多</button>
+      <div id="workspaceTools" class="bg-picker-pop">
+        <strong>全局皮肤与底图</strong>
       <select id="themeSelect" class="qa-select" title="全局配色与模板套系联动">
         <option value="black-gold">2026 黑金鎏光</option>
         <option value="sandstone-gold">2026 暖沙雅韵</option>
@@ -40,7 +49,13 @@
         <option value="obsidian-green">2025 炭黑森绿</option>
       </select>
       <select id="globalBgSelect" class="qa-select" title="全局模板底图（同步封面/目录/章节/封底）"></select>
-      <span id="saveStatus" class="save-pill">已自动保存</span>
+        <div class="workspace-views">
+          <button type="button" id="btnThumbs" class="active" title="左侧缩略图栏 (T)">缩略图 (T)</button>
+          <button type="button" id="btnGuides" title="安全边距参考线 (R)">安全边距 (R)</button>
+          <button type="button" id="btnInspector" class="active" title="右侧属性编辑台 (I)">属性台 (I)</button>
+          <button type="button" id="btnImmersive" title="纯净全屏审校 (F)">纯净审校 (F)</button>
+        </div>
+      </div>
     </div>
 
     <!-- 中岛：撤销重做 + 翻页计步 + 专业工具簇（圈注 / 抽旧PPT / 快照 / 体检） -->
@@ -54,6 +69,11 @@
       <span class="qa-vsep"></span>
       <button id="btnAddFreeText" class="qa-btn" title="在当前页自由新增独立文本框（支持拖拽/缩放/全样式编辑）"><b style="font-family:Georgia,serif;font-size:13px;line-height:1;">T</b><span class="btn-lbl-opt">加文字</span></button>
       <button id="btnAddFreeImg" class="qa-btn" title="在当前页自由贴入独立图片（支持拖拽/缩放/圆角/调色）" data-ico="batchImg"><span class="btn-lbl-opt">加图片</span></button>
+      <button id="btnAddShape" class="qa-btn" title="插入原生矢量几何形状与箭头（矩形/圆角框/圆形/直线/箭头，原生导出 PPTX）" aria-label="插入矢量形状" data-ico="shapes"><span class="btn-lbl-opt">加形状</span></button>
+      <button id="btnAssetLibrary" class="qa-btn" title="图片资源库（项目 links/ 链接图 · 公司公共素材库 · 历史旧图）" aria-label="图片资源库" data-ico="library"><span class="btn-lbl-opt">资源库</span></button>
+      <button id="btnLinksManager" class="qa-btn" title="图片链接与资源管理（InDesign 式本地热更新、路径追踪与重连）" aria-label="图片链接与资源管理" data-ico="link"><span class="btn-lbl-opt">链接</span><span id="linksTopBadge" class="lm-top-badge" hidden></span></button>
+      <button id="btnCadImport" class="qa-btn" title="CAD 自动导入与分析图生成（竖向标高 AI 识别 · 消防登高面 SVG/矢量叠加 · 彩平版本联动）" aria-label="CAD 导入与分析图" data-ico="cad"><span class="btn-lbl-opt">CAD 分析</span></button>
+      <button id="btnFindReplace" class="qa-btn" title="跨页查找与替换 (⌘F / ⌘H)" aria-label="跨页查找与替换" data-ico="search"><span class="btn-lbl-opt">查找</span></button>
       <button id="btnAnnotate" class="qa-btn" title="修改圈注层（任意页叠加红框/圆圈/引线标注，原生导出 PPTX）" data-ico="annotate"><span class="btn-lbl-opt">圈注</span></button>
       <button id="btnRevisionHub" class="qa-btn" title="甲方多轮改稿闭环：纪要拆单 / 网页审稿回流 / 演示画笔转待办 / 一键生成 T05B/T06" data-ico="preflight"><span class="btn-lbl-opt">改稿</span><span id="revOpenBadge" class="rv-top-badge" hidden></span></button>
       <button id="btnImportFolder" class="qa-btn" data-state="default" title="导入项目文件夹" aria-label="导入项目文件夹" data-ico="importFolder"><span class="btn-lbl-opt">导入文件夹</span></button>
@@ -135,12 +155,7 @@
         </div>
       </div>
       <span class="qa-vsep"></span>
-      <button id="btnThumbs" class="qa-btn icon-pill active" title="左侧缩略图栏 (T)" data-ico="sidebarLeft"></button>
-      <button id="btnGuides" class="qa-btn icon-pill" title="安全边距参考线 (R)" data-ico="guides"></button>
-      <button id="btnInspector" class="qa-btn icon-pill active" title="右侧属性编辑台 (I)" data-ico="sidebarRight"></button>
-      <button id="btnImmersive" class="qa-btn icon-pill" title="纯净全屏审校 (F)" data-ico="immersive"></button>
       <button id="btnPresent" class="qa-btn" title="网页全屏汇报演示 (Shift+F5 当前页 / F5 从第 1 页 · 含激光笔/画笔/放大镜/目录条/可选 Netlify 发布)" data-ico="play"><span>演示</span></button>
-      <span class="qa-vsep"></span>
       <div class="export-wrap">
         <button id="btnExportMenu" class="qa-btn primary" data-ico="exportDoc"><span>导出 PPTX</span></button>
         <div id="exportMenu" class="export-menu">
@@ -320,6 +335,11 @@
         <div class="ai-dock-bar">
           <button id="btnAiToggleDrawer" class="ai-icon-btn spark" title="展开/收起对话记录与快捷指令" data-ico="spark"></button>
           <button id="btnAiMic" class="ai-icon-btn mic" title="点击开始/停止语音修改 (Alt+M)" data-ico="mic"></button>
+          <span id="mpVoiceWave" class="mp-voice-wave" aria-hidden="true">
+            <span class="mp-wave-bar"></span><span class="mp-wave-bar"></span><span class="mp-wave-bar"></span>
+            <span class="mp-wave-bar"></span><span class="mp-wave-bar"></span><span class="mp-wave-bar"></span>
+            <span class="mp-wave-bar"></span>
+          </span>
           <input id="aiChatInput" class="ai-input" type="text" placeholder="语音或输入改页指令，如：把标题改成「江南诗韵」或换深海青金皮肤..." autocomplete="off" />
           <span id="aiVoiceStatus" class="ai-voice-status"></span>
           <button id="btnAiSend" class="ai-send-btn" title="发送修改指令 (Enter)" data-ico="send"><span>发送</span></button>
@@ -362,7 +382,7 @@
     </aside>
   </div>
 
-  <!-- 弹窗 1：新增页（双标签：13 类标准母版缩略图 / 经典页收藏夹） -->
+  <!-- 弹窗 1：新增页（双标签：16 类标准母版缩略图 / 经典页收藏夹） -->
   <div id="addModal" class="modal-backdrop">
     <div class="modal-box modal-wide">
       <div class="modal-head">
@@ -408,6 +428,7 @@
         <div class="modal-tabs">
           <button id="tabFvFile" class="modal-tab active">文件与另存</button>
           <button id="tabSnapMilestones" class="modal-tab">多版本记录</button>
+          <button id="tabFvCadVersions" class="modal-tab">彩平 × CAD 联动</button>
           <button id="tabFvPortable" class="modal-tab">跨设备 .lppt</button>
           <button id="tabSnapHistoryImgs" class="modal-tab">历史旧图库</button>
         </div>
@@ -484,6 +505,18 @@
           <button type="button" class="insp-chip" data-vfilter="backup">备份 / 保护点</button>
         </div>
         <div id="snapList" class="snap-list"></div>
+      </div>
+
+      <!-- Tab 2.5: 彩平 × CAD 联动版本轨道 -->
+      <div id="fvCadVersionsPane" class="modal-pane fv-pane" style="display:none;">
+        <div class="fv-card" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+          <div>
+            <div class="fv-card-title">彩平底图 × CAD 源图 × 矢量分析图统一版本管理</div>
+            <div class="insp-hint">每次通过 CAD 导入生成竖向标高、消防登高面/车道、周界或绿地分析图，都会与当前彩平底图版本绑定留痕，支持一键跳转页面、查看独立 SVG 或回滚历史快照。</div>
+          </div>
+          <button type="button" id="fvBtnOpenCadTool" class="qa-btn primary">打开 CAD 分析图导入引擎</button>
+        </div>
+        <div id="fvCadVersionsList" class="cad-ver-list"></div>
       </div>
 
       <!-- Tab 3: 跨设备 .lppt 便携工程包导出与打开 -->

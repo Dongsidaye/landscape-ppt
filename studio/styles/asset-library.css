@@ -1,0 +1,220 @@
+/* ==========================================================================
+   统一图片资源库面板 (studio/styles/asset-library.css)
+   - Apple Liquid Glass 同心圆角：外框 28 / padding 12 -> 内区 16 -> 卡片 12 -> 图 8
+   - 支持深色模式与暖白画廊白天模式
+   ========================================================================== */
+
+#assetLibraryModal {
+  z-index: 1530;
+}
+#assetLibraryModal .modal-box.al-modal-box {
+  width: min(1180px, 94vw);
+  height: min(800px, 88vh);
+  max-width: 94vw;
+  max-height: 88vh;
+  border-radius: 28px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: hidden;
+}
+
+.al-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 6px 2px;
+  flex-shrink: 0;
+}
+.al-head-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.al-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ui-text-1);
+}
+.al-sub {
+  font-size: 11.5px;
+  color: var(--ui-text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.al-head-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.al-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: 16px;
+  background: var(--ui-ctrl-bg);
+  border: 1px solid var(--ui-border-soft);
+  flex-shrink: 0;
+}
+.al-cats {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.al-chip {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 10px;
+  border: 1px solid var(--ui-border-soft);
+  background: transparent;
+  color: var(--ui-text-2);
+  font: 500 11.5px var(--ui-font);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: background .16s ease, color .16s ease, border-color .16s ease;
+}
+.al-chip:hover { background: var(--ui-ctrl-hover); color: var(--ui-text-1); }
+.al-chip.active {
+  background: rgba(168, 85, 247, 0.16);
+  color: var(--ui-text-1);
+  border-color: rgba(168, 85, 247, 0.52);
+}
+.al-chip .al-cnt {
+  font-size: 10.5px;
+  opacity: 0.76;
+  font-variant-numeric: tabular-nums;
+}
+
+.al-tools-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.al-search {
+  width: 190px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid var(--ui-border-soft);
+  background: var(--ui-input-bg, rgba(0,0,0,0.16));
+  color: var(--ui-text-1);
+  font: 400 12px var(--ui-font);
+  outline: none;
+}
+body[data-ui-mode="light"] .al-search {
+  background: rgba(255,255,255,0.68);
+}
+.al-search:focus { border-color: rgba(168, 85, 247, 0.65); }
+
+.al-grid-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px;
+  border-radius: 16px;
+  border: 1px solid var(--ui-border-soft);
+  background: var(--ui-ctrl-bg);
+}
+.al-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+  gap: 10px;
+}
+.al-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px;
+  border-radius: 12px;
+  border: 1px solid var(--ui-border-soft);
+  background: rgba(128,128,128,0.06);
+  transition: transform .22s var(--spring-snappy, ease), border-color .18s ease, box-shadow .18s ease;
+}
+.al-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(168, 85, 247, 0.48);
+  box-shadow: 0 10px 26px rgba(168, 85, 247, 0.14);
+}
+.al-thumb {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  border-radius: 8px;
+  overflow: hidden;
+  background: rgba(0,0,0,0.18);
+}
+.al-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.al-badge {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 600;
+  background: rgba(14, 16, 22, 0.72);
+  color: #fff;
+  backdrop-filter: blur(6px);
+}
+.al-card-name {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ui-text-1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 0 2px;
+}
+.al-card-acts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+}
+.al-card-acts .qa-btn {
+  height: 24px;
+  padding: 0 6px;
+  font-size: 11px;
+  border-radius: 8px;
+}
+
+.al-empty {
+  padding: 48px 20px;
+  text-align: center;
+  color: var(--ui-text-2);
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+
+.al-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: 16px;
+  border: 1px solid var(--ui-border-soft);
+  background: var(--ui-ctrl-bg);
+  font-size: 11.5px;
+  color: var(--ui-text-2);
+  flex-shrink: 0;
+}

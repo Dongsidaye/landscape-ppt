@@ -8,31 +8,8 @@
       - 多处出现过时年份 / 明显不一致的项目名简称
    ========================================================================== */
 
-export function buildVariablesMap(deck) {
-  const map = new Map();
-  if (deck?.meta?.title) map.set('项目名', String(deck.meta.title).trim());
-  if (deck?.meta?.stage) map.set('汇报阶段', String(deck.meta.stage).trim());
-  const list = Array.isArray(deck?.variables) ? deck.variables : [];
-  for (const v of list) {
-    const k = String(v?.key || '').trim();
-    if (!k) continue;
-    const val = String(v?.value ?? '').trim();
-    const unit = String(v?.unit || '').trim();
-    const combined = unit && val && !val.endsWith(unit) ? `${val}${unit}` : val;
-    map.set(k, combined);
-  }
-  return map;
-}
-
-export function resolveDeckTextVariables(text, deck) {
-  if (typeof text !== 'string' || !text.includes('{{')) return text;
-  const map = buildVariablesMap(deck);
-  return text.replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (full, rawKey) => {
-    const key = String(rawKey || '').trim();
-    if (map.has(key) && map.get(key) !== '') return map.get(key);
-    return full;
-  });
-}
+import { buildVariablesMap, resolveDeckTextVariables } from '../studio/src/deck-model.mjs';
+export { buildVariablesMap, resolveDeckTextVariables };
 
 export function parseVariablesFromRows(rows = []) {
   const out = [];
@@ -64,7 +41,7 @@ export function parseVariablesFromRows(rows = []) {
 function collectSlideStrings(obj, out = []) {
   if (typeof obj === 'string') {
     const s = obj.trim();
-    if (s && !s.startsWith('assets/') && !s.startsWith('library/') && !s.startsWith('data:')) out.push(s);
+    if (s && !s.startsWith('assets/') && !s.startsWith('links/') && !s.startsWith('library/') && !s.startsWith('data:')) out.push(s);
     return out;
   }
   if (Array.isArray(obj)) { obj.forEach((v) => collectSlideStrings(v, out)); return out; }
@@ -108,13 +85,18 @@ export function runConsistencyAudit(deck) {
     const texts = collectSlideStrings(slide.data || {}, []);
     if (slide.speakerNotes) texts.push(String(slide.speakerNotes));
 
-    // Also include structured T14/T16/T12 key-value pairs cleanly
+    // Also include structured T14/T16/T12 key-value pairs cleanly (kpis uses {lbl,val}; legacy metrics uses {label,value})
     const pairs = [];
+    for (const k of (slide.data?.kpis || [])) {
+      if (k?.lbl && k?.val) pairs.push(`${k.lbl} ${k.val}`);
+    }
     for (const m of (slide.data?.metrics || [])) {
       if (m?.label && m?.value) pairs.push(`${m.label} ${m.value}`);
     }
-    for (const row of (slide.data?.summaryRows || slide.data?.rows || [])) {
-      if (Array.isArray(row) && row.length >= 2) pairs.push(`${row[0]} ${row[1]}`);
+    for (const tblKey of ['summaryRows', 'leftRows', 'rightRows', 'darkRows', 'rows']) {
+      for (const row of (slide.data?.[tblKey] || [])) {
+        if (Array.isArray(row) && row.length >= 2) pairs.push(`${row[0]} ${row[1]}`);
+      }
     }
     const allTexts = [...texts, ...pairs];
 

@@ -214,7 +214,7 @@ export function parseWebReviewPackage({ payload, deck, existingCount = 0 }) {
         x2: x,
         y2: y,
         color: '#FF3B30',
-        text: `${code} [${reviewer}] ${comment.slice(0, 36)}`,
+        label: `${code} [${reviewer}] ${comment.slice(0, 36)}`,
       },
     });
 

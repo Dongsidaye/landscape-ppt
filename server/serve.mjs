@@ -14,23 +14,29 @@
    - GET     /api/export-bundle      打包 deck.json + assets/ 离线工程 zip
    ========================================================================== */
 
+import { deliveryReport, requireDelivery } from './delivery-preflight.mjs';
+import { protectAssets } from './asset-leases.mjs';
+import { storeAsset } from './asset-store.mjs';
+import { randomUUID } from 'node:crypto';
+import { acquireWorkspace, guardPolicy, verifyBase } from './workspace.mjs';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import JSZip from 'jszip';
 import { DEFAULT_LIBRARY_DIR, scanLibrary, resolveAssetFilePath, getImageDimensions } from './library.mjs';
-import { buildDefaultDeck } from './scaffold-deck.mjs';
 import { exportNativePptx } from './export-native-pptx.mjs';
 import { inspectPptxBuffer, commitPptxImport } from './import-pptx.mjs';
 import { createImageHandler } from './slot-image-gen.mjs';
 import { createIngestHandler } from './ingest-routes.mjs';
+import { createLinksHandler, importUploadedLink } from './link-manager.mjs';
+import { createCadHandler } from './cad-importer.mjs';
 import { loadAiConfig, saveAiConfig, runAiSlideChat, dispatchToHostSession, transcribeAudioBuffer, translateLandscapeZhToEn, detectHostAgent } from './ai-assistant.mjs';
 import { loadPublishConfig, savePublishConfig, buildStaticWebPresentation, deployPresentationToNetlify } from './web-publish.mjs';
 import { buildPdfRenderHtml, exportDeckToPdf } from './export-pdf.mjs';
 import { generateSpeakerNotes } from './speaker-notes.mjs';
 import { parseClientMinutes, parseWebReviewPackage, generateClosureSlides } from './revision-hub.mjs';
-import { computeDeckRevision, computeDeckRevisionFromRaw, scanOrphanAssets, cleanOrphanAssets } from './deck-hygiene.mjs';
+import { computeDeckRevision, computeDeckRevisionFromRaw, scanOrphanAssets, cleanOrphanAssets, restoreTrash } from './deck-hygiene.mjs';
 import { listHubProjects, resolveHubProjectThumb, createProjectFromWizard, inspectSourceForCherryPick, commitCrossProjectExtract } from './project-hub.mjs';
 import { calibratePlanScale, buildServiceRadiusVector, measureT09Vector } from './plan-scale.mjs';
 import { parseVariablesFromRows, runConsistencyAudit } from './deck-variables.mjs';
@@ -50,7 +56,6 @@ import {
   inspectPortablePackage,
   unpackPortablePackage,
   createLocalBackup,
-  listBackups,
   cloneProjectDirectory,
   getProjectInfo,
 } from './project-manager.mjs';
@@ -68,13 +73,13 @@ const LIBRARY_DIR = path.resolve(getArg('--library', DEFAULT_LIBRARY_DIR));
 const OPEN_PKG_ARG = getArg('--open', '');
 const RAW_DECK_ARG = getArg('--deck', 'output/master-showcase');
 
-let DECK_DIR = '';
-let SNAPSHOTS_DIR = '';
-let IMPORT_CACHE_DIR = '';
-let DECK_JSON_PATH = '';
-let localApi = null;
-let ingest = null;
-let images = null;
+// Each URL owns a stable project. Opening another never changes earlier tabs.
+const workspaces = new Map();
+process.once('exit',()=>{for(const w of workspaces.values()){ w.ingest?.dispose(); w.images?.dispose(); w.links?.dispose(); }});
+setInterval(()=>{for(const w of workspaces.values()){ w.ingest?.cleanup(); w.images?.cleanup(); }},60000).unref();
+const byRoot = new Map();
+const pdfSnapshots = new Map();
+let initial;
 
 async function resolveInitialDeckDir() {
   const candidate = OPEN_PKG_ARG || RAW_DECK_ARG;
@@ -86,7 +91,11 @@ async function resolveInitialDeckDir() {
       ? path.resolve(outArg)
       : path.join(path.dirname(resolved), `${stem}_workspace`);
     const buf = fs.readFileSync(resolved);
-    const res = await unpackPortablePackage(buf, unpackDir, { libraryDir: LIBRARY_DIR, backupExisting: true });
+    fs.mkdirSync(unpackDir,{recursive:true});
+    const release=await acquireWorkspace(fs.realpathSync(unpackDir));
+    let res;
+    try { res=await unpackPortablePackage(buf,unpackDir,{libraryDir:LIBRARY_DIR,backupExisting:true}); }
+    finally { release(); }
     console.log(`  Opened .lppt package: ${resolved}`);
     console.log(`  Unpacked workspace:   ${res.deckDir} (${res.restoredHistory} versions, ${res.remappedLibraryAssets} lib deps remapped)`);
     return res.deckDir;
@@ -94,26 +103,25 @@ async function resolveInitialDeckDir() {
   return resolved;
 }
 
-function saveSnapshot(deck, name, prefix = 'snap') {
-  const kind = prefix === 'auto' ? 'auto' : (prefix === 'pre' ? 'pre-restore' : 'manual');
-  const v = createVersion(DECK_DIR, deck, { name, kind });
-  return v || { id: '', name, savedAt: new Date().toISOString(), slideCount: deck?.slides?.length || 0 };
-}
-
-function listSnapshots() {
-  return listVersions(DECK_DIR);
-}
-
-function switchActiveDeckDir(nextDir) {
-  const paths = ensureProjectScaffold(nextDir, LIBRARY_DIR);
-  DECK_DIR = paths.root;
-  SNAPSHOTS_DIR = paths.snapshotsDir;
-  IMPORT_CACHE_DIR = paths.importCacheDir;
-  DECK_JSON_PATH = paths.deckJson;
-  localApi = { deckDir: DECK_DIR, libraryDir: LIBRARY_DIR, port: PORT, readBody, sendJson, saveSnapshot };
-  ingest = createIngestHandler(localApi);
-  images = createImageHandler({ ...localApi, getSession: ingest.session });
-  return paths;
+function openWorkspace(dir) {
+  const root = path.resolve(dir);
+  if (fs.existsSync(root) && byRoot.has(fs.realpathSync(root))) return byRoot.get(fs.realpathSync(root));
+  for(const child of ['assets','links','snapshots','history','exports','deck.json','manifest.json','.import_cache','backups']) {
+    if(fs.lstatSync(path.join(root,child),{throwIfNoEntry:false})?.isSymbolicLink())
+      throw new Error('工程核心目录或文件不能是符号链接');
+  }
+  const paths = ensureProjectScaffold(root, LIBRARY_DIR);
+  const deckDir = fs.realpathSync(paths.root);
+  const id = randomUUID();
+  const saveSnapshot = (deck, name, prefix) => createVersion(deckDir, deck, {
+    name, kind: prefix === 'auto' ? 'auto' : prefix === 'pre' ? 'pre-restore' : 'manual',
+  });
+  const localApi = { deckDir, libraryDir: LIBRARY_DIR, port: PORT, readBody, sendJson, saveSnapshot };
+  const workspace = { deckDir, ...paths, id, url: '/w/'+id+'/', localApi };
+  workspace.links = createLinksHandler(localApi);
+  workspaces.set(id,workspace);
+  byRoot.set(deckDir,workspace);
+  return workspace;
 }
 
 const MIME = {
@@ -133,6 +141,10 @@ const MIME = {
 };
 
 function readBody(req, limitBytes = 250 * 1024 * 1024) {
+  if (req.cachedBody) {
+    if (req.cachedBody.length > limitBytes) throw new Error('Body too large');
+    return Promise.resolve(req.cachedBody);
+  }
   return new Promise((resolve, reject) => {
     const chunks = [];
     let total = 0;
@@ -142,11 +154,16 @@ function readBody(req, limitBytes = 250 * 1024 * 1024) {
       chunks.push(c);
     });
     req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('aborted', () => reject(new Error('请求已取消')));
     req.on('error', reject);
   });
 }
 
 function sendJson(res, status, obj) {
+  if (res.revisionFile && status === 200 && obj.ok && !res.hasHeader('X-Workspace-Url')) {
+    obj.revision = computeDeckRevision(res.revisionFile);
+    res.setHeader('X-Deck-Revision',obj.revision);
+  }
   const raw = JSON.stringify(obj);
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
   res.end(raw);
@@ -191,11 +208,11 @@ function resolveContainedStaticFile(rootDir, relativePath) {
 }
 
 // 递归把收藏页引用的项目本地 assets/... 拷贝到全局 library/saved-slides/assets/ 实现跨项目便携复用
-function portableizeSlideAssets(obj, savedAssetsDir, prefix) {
+function portableizeSlideAssets(obj, savedAssetsDir, prefix, DECK_DIR) {
   if (typeof obj === 'string') {
-    if (obj.startsWith('assets/')) {
-      const srcPath = path.join(DECK_DIR, obj);
-      if (fs.existsSync(srcPath)) {
+    if (obj.startsWith('assets/') || obj.startsWith('links/')) {
+      const srcPath = resolveAssetFilePath(obj,DECK_DIR,LIBRARY_DIR);
+      if (srcPath && fs.existsSync(srcPath)) {
         fs.mkdirSync(savedAssetsDir, { recursive: true });
         const destName = `${prefix}_${path.basename(obj)}`;
         fs.copyFileSync(srcPath, path.join(savedAssetsDir, destName));
@@ -204,16 +221,15 @@ function portableizeSlideAssets(obj, savedAssetsDir, prefix) {
     }
     return obj;
   }
-  if (Array.isArray(obj)) return obj.map((v) => portableizeSlideAssets(v, savedAssetsDir, prefix));
+  if (Array.isArray(obj)) return obj.map((v) => portableizeSlideAssets(v, savedAssetsDir, prefix, DECK_DIR));
   if (obj && typeof obj === 'object') {
     const out = {};
-    for (const [k, v] of Object.entries(obj)) out[k] = portableizeSlideAssets(v, savedAssetsDir, prefix);
+    for (const [k, v] of Object.entries(obj)) out[k] = portableizeSlideAssets(v, savedAssetsDir, prefix, DECK_DIR);
     return out;
   }
   return obj;
 }
 
-// (saveSnapshot & listSnapshots moved to project-manager.mjs wrapper above)
 
 async function parseXlsxBuffer(buf) {
   const zip = await JSZip.loadAsync(buf);
@@ -264,6 +280,7 @@ function parseDelimitedText(text) {
 }
 
 const server = http.createServer(async (req, res) => {
+  let unlock;
   try {
     let urlObj;
     let pathname;
@@ -275,9 +292,62 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    const {host,origin} = req.headers;
+    if (!['127.0.0.1:'+PORT, 'localhost:'+PORT].includes(host) ||
+        (origin && origin !== 'http://'+host) ||
+        (pathname.includes('/api/') && ![undefined,'same-origin','none'].includes(req.headers['sec-fetch-site']))) {
+      return sendJson(res,403,{error:'仅限本机同源访问'});
+    }
+    const scoped = pathname.match(/^\/w\/([a-f0-9-]+)(\/.*)$/);
+    let workspace = scoped ? workspaces.get(scoped[1]) : initial;
+    if (!workspace) {
+      if (scoped[2] === '/') {
+        res.writeHead(410,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});
+        return res.end('<p>该工程会话已经结束。请从<a href="/">服务首页</a>重新打开工程。</p>');
+      }
+      return sendJson(res,410,{error:'工程地址已失效，请从服务首页重新打开'});
+    }
+    res.setHeader('X-Workspace-Id',workspace.id);
+    if (scoped) { pathname = scoped[2]; urlObj.pathname = pathname; }
+    let { deckDir: DECK_DIR, deckJson: DECK_JSON_PATH, importCacheDir: IMPORT_CACHE_DIR } = workspace;
+    function selectProject(dir) {
+      workspace = openWorkspace(dir);
+      DECK_DIR = workspace.deckDir;
+      DECK_JSON_PATH = workspace.deckJson;
+      res.setHeader('X-Workspace-Id',workspace.id);
+      res.setHeader('X-Workspace-Url',workspace.url);
+      res.setHeader('X-Deck-Revision',computeDeckRevision(DECK_JSON_PATH));
+    }
+    const policy = guardPolicy(req.method,pathname,urlObj.searchParams);
+    if (policy.serialize) {
+      if (req.method !== 'GET') req.cachedBody = await readBody(req);
+      unlock = await acquireWorkspace(DECK_DIR);
+      const conflict = verifyBase(req,DECK_JSON_PATH,policy.required);
+      if (conflict) return sendJson(res,409,conflict);
+      if(policy.required) res.revisionFile = DECK_JSON_PATH;
+    }
+    if (pathname.startsWith('/api/links')) {
+      workspace.links ??= createLinksHandler(workspace.localApi);
+      return await workspace.links(req, res, urlObj);
+    }
+    if (pathname.startsWith('/api/cad/')) {
+      workspace.cad ??= createCadHandler(workspace.localApi);
+      return await workspace.cad(req, res, urlObj);
+    }
+    if (pathname.startsWith('/api/ingest/') || pathname.startsWith('/api/ai/image-prompt') || pathname.startsWith('/api/ai/generate-image')) {
+      workspace.ingest ??= createIngestHandler({ ...workspace.localApi, onLinksChanged: () => workspace.links?.syncWatchers() });
+      workspace.images ??= createImageHandler({...workspace.localApi,getSession:workspace.ingest.session});
+    }
+    const {ingest,images} = workspace;
     if (/^\/api\/ai\/(image-prompt-preview|generate-image)(?:\/|$)/.test(pathname)) return await images(req, res, pathname);
     if (pathname.startsWith('/api/ingest/')) return await ingest(req, res, urlObj);
 
+    if (pathname.startsWith('/api/pdf-snapshot/')) {
+      const entry = pdfSnapshots.get(pathname.split('/').pop());
+      if (entry?.workspace !== workspace) return sendJson(res,410,{error:'快照已过期'});
+      return sendJson(res,200,entry.deck);
+    }
+    if (pathname === '/favicon.ico') { res.writeHead(204); res.end(); return; }
     // 0. 内部 PDF 渲染页（仅本机 Headless Chrome 访问）
     if (pathname === '/__pdf-render' && req.method === 'GET') {
       const mode = String(urlObj.searchParams.get('mode') || 'print');
@@ -289,34 +359,18 @@ const server = http.createServer(async (req, res) => {
     // 1. API: 读写 deck.json（自动落盘 + 乐观锁并发防覆盖）
     if (pathname === '/api/deck' && req.method === 'GET') {
       const raw = fs.readFileSync(DECK_JSON_PATH, 'utf-8');
-      const rev = computeDeckRevisionFromRaw(raw);
+      const rev = computeDeckRevisionFromRaw(raw,DECK_JSON_PATH);
       res.writeHead(200, {
         'Content-Type': 'application/json; charset=utf-8',
         'Cache-Control': 'no-store',
         'X-Deck-Revision': rev,
+        'X-Workspace-Id': workspace.id,
       });
       res.end(raw);
       return;
     }
     if (pathname === '/api/deck' && req.method === 'PUT') {
       const body = await readBody(req, 60 * 1024 * 1024);
-      const expectedRev = String(req.headers['x-expected-deck-revision'] || '').trim();
-      const forceWrite = urlObj.searchParams.get('force') === '1' || req.headers['x-force-deck-write'] === '1';
-      if (expectedRev && !forceWrite) {
-        const currentRev = computeDeckRevision(DECK_JSON_PATH);
-        if (currentRev && currentRev !== expectedRev) {
-          const st = fs.existsSync(DECK_JSON_PATH) ? fs.statSync(DECK_JSON_PATH) : null;
-          sendJson(res, 409, {
-            ok: false,
-            code: 'DECK_CONFLICT',
-            error: '检测到另一窗口或外部进程已更新当前方案，已阻止静默覆盖',
-            currentRevision: currentRev,
-            expectedRevision: expectedRev,
-            serverSavedAt: st ? st.mtime.toISOString() : null,
-          });
-          return;
-        }
-      }
       const parsed = JSON.parse(body.toString('utf-8'));
       writeDeckAtomic(DECK_DIR, parsed);
       syncManifest(DECK_DIR, parsed);
@@ -333,19 +387,26 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    // 3. API: 上传单图/多图并落盘到项目 assets/
+    // 3. API: 上传单图/多图并落盘到项目 links/（保留可读原文件名 + 不可变 assets/ 版本归档）
     if (pathname === '/api/upload' && req.method === 'POST') {
       const body = await readBody(req, 60 * 1024 * 1024);
       const { filename = 'image.jpg', dataUrl } = JSON.parse(body.toString('utf-8'));
       const m = String(dataUrl || '').match(/^data:image\/([a-zA-Z0-9+]+);base64,(.+)$/);
       if (!m) { sendJson(res, 400, { error: '无效图片数据' }); return; }
       const ext = m[1].toLowerCase() === 'jpeg' ? 'jpg' : m[1].toLowerCase().replace('+xml', '');
-      const safeStem = path.basename(filename, path.extname(filename)).replace(/[^a-zA-Z0-9\u4e00-\u9fff_-]/g, '_').slice(0, 40) || 'img';
-      const outName = `${Date.now().toString(36)}_${safeStem}.${ext}`;
+      const baseName = path.basename(String(filename || 'image.' + ext));
+      const finalName = path.extname(baseName) ? baseName : `${baseName}.${ext}`;
+      const safeStem = path.basename(finalName, path.extname(finalName)).replace(/[^a-zA-Z0-9\u4e00-\u9fff_-]/g, '_').slice(0, 40) || 'img';
       const buf = Buffer.from(m[2], 'base64');
-      fs.writeFileSync(path.join(DECK_DIR, 'assets', outName), buf);
+      const imported = importUploadedLink(DECK_DIR, {
+        filename: finalName,
+        bytes: buf,
+        suppressFn: (p) => workspace.links?.suppress(p),
+      });
+      if (imported.archiveSrc) protectAssets(DECK_DIR, imported.archiveSrc);
+      workspace.links?.syncWatchers();
       const dims = getImageDimensions(buf);
-      sendJson(res, 200, { ok: true, src: `assets/${outName}`, name: safeStem, width: dims.w, height: dims.h });
+      sendJson(res, 200, { ok: true, src: imported.src, name: safeStem, width: dims.w, height: dims.h, link: imported.link });
       return;
     }
 
@@ -374,7 +435,7 @@ const server = http.createServer(async (req, res) => {
       const body = await readBody(req, 60 * 1024 * 1024);
       const { name = '', note = '', pinned = false, kind = 'manual', deck } = JSON.parse(body.toString('utf-8') || '{}');
       const curDeck = deck || readDeck(DECK_DIR);
-      if (deck) writeDeckAtomic(DECK_DIR, curDeck);
+      if (deck) { writeDeckAtomic(DECK_DIR, curDeck); syncManifest(DECK_DIR,curDeck); }
       const version = createVersion(DECK_DIR, curDeck, { name, note, pinned, kind });
       const versions = listVersions(DECK_DIR);
       sendJson(res, 200, { ok: true, snapshot: version, version, snapshots: versions, versions });
@@ -435,7 +496,6 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/project/backup' && req.method === 'POST') {
       const body = await readBody(req, 60 * 1024 * 1024);
       const payload = body.length ? JSON.parse(body.toString('utf-8')) : {};
-      if (payload.deck) writeDeckAtomic(DECK_DIR, payload.deck);
       const result = await createLocalBackup(DECK_DIR, {
         libraryDir: LIBRARY_DIR,
         label: payload.label || '',
@@ -467,7 +527,7 @@ const server = http.createServer(async (req, res) => {
         isCopy: false,
         libraryDir: LIBRARY_DIR,
       });
-      switchActiveDeckDir(cloned.destDir);
+      selectProject(cloned.destDir);
       sendJson(res, 200, {
         ok: true,
         deckDir: cloned.destDir,
@@ -505,7 +565,7 @@ const server = http.createServer(async (req, res) => {
         sendJson(res, 404, { ok: false, error: '目标目录不是有效的 landscape-ppt 工程（缺少 deck.json）' });
         return;
       }
-      switchActiveDeckDir(abs);
+      selectProject(abs);
       sendJson(res, 200, { ok: true, deckDir: DECK_DIR, deck: readDeck(DECK_DIR), info: getProjectInfo(DECK_DIR, LIBRARY_DIR) });
       return;
     }
@@ -529,7 +589,7 @@ const server = http.createServer(async (req, res) => {
         destDir = path.join(parent, fs.existsSync(path.join(parent, slug)) ? `${slug}_${Date.now().toString(36)}` : slug);
       }
       const unpacked = await unpackPortablePackage(buf, destDir, { libraryDir: LIBRARY_DIR, backupExisting: mode === 'replace' });
-      switchActiveDeckDir(unpacked.deckDir);
+      selectProject(unpacked.deckDir);
       sendJson(res, 200, {
         ok: true,
         deckDir: DECK_DIR,
@@ -566,7 +626,7 @@ const server = http.createServer(async (req, res) => {
       }
 
       const id = `fav_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
-      const portableSlide = portableizeSlideAssets(slide, savedAssetsDir, id);
+      const portableSlide = portableizeSlideAssets(slide, savedAssetsDir, id, DECK_DIR);
       const rec = {
         id,
         dedupeKey,
@@ -614,6 +674,7 @@ const server = http.createServer(async (req, res) => {
       const pptxBuf = fs.readFileSync(cacheFile);
       const curDeck = JSON.parse(fs.readFileSync(DECK_JSON_PATH, 'utf-8'));
       const slides = await commitPptxImport(pptxBuf, selectedIndices, { deckDir: DECK_DIR, mode, deck: curDeck });
+      protectAssets(DECK_DIR,slides);
       try { fs.unlinkSync(cacheFile); } catch (_) {}
       sendJson(res, 200, { ok: true, slides });
       return;
@@ -700,7 +761,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/ai/generate-notes' && req.method === 'POST') {
       const body = await readBody(req, 20 * 1024 * 1024);
       const payload = JSON.parse(body.toString('utf-8') || '{}');
-      const deck = payload.deck || JSON.parse(fs.readFileSync(DECK_JSON_PATH, 'utf-8'));
+      const deck = payload.deck || readDeck(DECK_DIR);
       const result = await generateSpeakerNotes({
         deck,
         slideIndex: payload.slideIndex,
@@ -715,7 +776,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/revisions/parse' && req.method === 'POST') {
       const body = await readBody(req, 10 * 1024 * 1024);
       const payload = JSON.parse(body.toString('utf-8') || '{}');
-      const deck = payload.deck || JSON.parse(fs.readFileSync(DECK_JSON_PATH, 'utf-8'));
+      const deck = payload.deck || readDeck(DECK_DIR);
       const result = parseClientMinutes({
         text: payload.text || '',
         deck,
@@ -728,7 +789,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/revisions/import-web-review' && req.method === 'POST') {
       const body = await readBody(req, 10 * 1024 * 1024);
       const payload = JSON.parse(body.toString('utf-8') || '{}');
-      const deck = payload.deck || JSON.parse(fs.readFileSync(DECK_JSON_PATH, 'utf-8'));
+      const deck = payload.deck || readDeck(DECK_DIR);
       const result = parseWebReviewPackage({
         payload: payload.reviewPackage ?? payload,
         deck,
@@ -740,7 +801,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/revisions/generate-closure' && req.method === 'POST') {
       const body = await readBody(req, 20 * 1024 * 1024);
       const payload = JSON.parse(body.toString('utf-8') || '{}');
-      const deck = payload.deck || JSON.parse(fs.readFileSync(DECK_JSON_PATH, 'utf-8'));
+      const deck = payload.deck || readDeck(DECK_DIR);
       const result = generateClosureSlides({
         deck,
         deckDir: DECK_DIR,
@@ -753,22 +814,32 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (pathname==='/api/project/protect-assets' && req.method==='POST') {
+      const {client,refs}=JSON.parse(await readBody(req,2*1024*1024));
+      protectAssets(DECK_DIR,refs,client);
+      return sendJson(res,200,{ok:true});
+    }
+
     // 8d. API: 废弃素材安全扫描与一键瘦身清理
     if (pathname === '/api/project/orphan-assets/scan' && req.method === 'POST') {
-      const result = scanOrphanAssets(DECK_DIR);
-      sendJson(res, 200, result);
-      return;
+      const payload = JSON.parse((await readBody(req)).toString() || '{}');
+      const result = scanOrphanAssets(DECK_DIR, payload.protectedRefs);
+      const ticket=randomUUID();
+      workspace.scans ??= new Map();
+      if (workspace.scans.size>=12) workspace.scans.delete(workspace.scans.keys().next().value);
+      workspace.scans.set(ticket,{items:result.orphans,expires:Date.now()+300000});
+      return sendJson(res,200,{...result,ticket});
     }
     if (pathname === '/api/project/orphan-assets/clean' && req.method === 'POST') {
-      const body = await readBody(req, 2 * 1024 * 1024);
-      const payload = body.length ? JSON.parse(body.toString('utf-8')) : {};
-      const result = cleanOrphanAssets(DECK_DIR, {
-        relPaths: Array.isArray(payload.relPaths) ? payload.relPaths : null,
-        permanent: !!payload.permanent,
-      });
-      sendJson(res, 200, result);
-      return;
+      const payload=JSON.parse((await readBody(req)).toString() || '{}');
+      const scan=workspace.scans?.get(payload.ticket);
+      if(!scan || scan.expires<Date.now()) return sendJson(res,409,{error:'请重新预览待移入回收站的素材'});
+      workspace.scans.delete(payload.ticket);
+      const result=cleanOrphanAssets(DECK_DIR,{relPaths:scan.items,protectedRefs:payload.protectedRefs});
+      return sendJson(res,200,result);
     }
+    if (pathname === '/api/project/orphan-assets/restore' && req.method==='POST')
+      return sendJson(res,200,restoreTrash(DECK_DIR));
 
     // 8e. API: 方案大厅 / 可视化新建向导 / 跨方案抽页
     if (pathname === '/api/hub/projects' && req.method === 'GET') {
@@ -791,7 +862,7 @@ const server = http.createServer(async (req, res) => {
         currentDeckDir: DECK_DIR,
         libraryDir: LIBRARY_DIR,
       });
-      if (payload.switchTo !== false) switchActiveDeckDir(created.dir);
+      if (payload.switchTo !== false) selectProject(created.dir);
       const nextRev = computeDeckRevision(DECK_JSON_PATH);
       res.setHeader('X-Deck-Revision', nextRev);
       sendJson(res, 200, { ...created, revision: nextRev, info: getProjectInfo(DECK_DIR, LIBRARY_DIR) });
@@ -830,7 +901,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/t09/calibrate-scale' && req.method === 'POST') {
       const body = await readBody(req, 1024 * 1024);
       const payload = JSON.parse(body.toString('utf-8') || '{}');
-      const scale = calibratePlanScale({ p1: payload.p1, p2: payload.p2, meters: payload.meters });
+      const scale = calibratePlanScale(payload);
       sendJson(res, 200, { ok: true, planScale: scale });
       return;
     }
@@ -853,7 +924,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/project/consistency-audit' && req.method === 'POST') {
       const body = await readBody(req, 40 * 1024 * 1024);
       const payload = body.length ? JSON.parse(body.toString('utf-8')) : {};
-      const deck = payload.deck || JSON.parse(fs.readFileSync(DECK_JSON_PATH, 'utf-8'));
+      const deck = payload.deck || readDeck(DECK_DIR);
       sendJson(res, 200, runConsistencyAudit(deck));
       return;
     }
@@ -882,11 +953,16 @@ const server = http.createServer(async (req, res) => {
         targetName: payload.targetName || '',
         libraryDir: LIBRARY_DIR,
       });
-      if (payload.switchTo) switchActiveDeckDir(derived.dir);
+      if (payload.switchTo) selectProject(derived.dir);
       const nextRev = computeDeckRevision(DECK_JSON_PATH);
       res.setHeader('X-Deck-Revision', nextRev);
       sendJson(res, 200, { ...derived, switched: !!payload.switchTo, revision: nextRev });
       return;
+    }
+
+    if (pathname === '/api/preflight-delivery' && req.method === 'POST') {
+      const {deck,target} = JSON.parse(await readBody(req,60*1024*1024));
+      return sendJson(res,200,deliveryReport(deck,target,DECK_DIR,LIBRARY_DIR));
     }
 
     // 9a. API: 高清矢量排版 PDF 导出（A3印刷原画 / 微信审图压缩 / 汇报讲义）
@@ -894,11 +970,13 @@ const server = http.createServer(async (req, res) => {
       const body = await readBody(req, 60 * 1024 * 1024);
       const payload = body.length ? JSON.parse(body.toString('utf-8')) : {};
       const mode = ['print', 'compact', 'handout'].includes(payload.mode) ? payload.mode : 'print';
-      const deck = payload.deck || JSON.parse(fs.readFileSync(DECK_JSON_PATH, 'utf-8'));
-      if (payload.deck) {
-        writeDeckAtomic(DECK_DIR, deck);
-      }
-      const result = await exportDeckToPdf({ port: PORT, deckDir: DECK_DIR, deck, mode });
+      const deck = payload.deck || readDeck(DECK_DIR);
+      requireDelivery(deck,mode,DECK_DIR,LIBRARY_DIR);
+      const snapshot = randomUUID();
+      pdfSnapshots.set(snapshot, {deck, workspace});
+      let result;
+      try { result = await exportDeckToPdf({ port: PORT, deckDir: DECK_DIR, deck, mode, renderBase: workspace.url, snapshot }); }
+      finally { pdfSnapshots.delete(snapshot); }
       res.writeHead(200, {
         'Content-Type': 'application/pdf',
         'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(result.fileName)}`,
@@ -914,10 +992,8 @@ const server = http.createServer(async (req, res) => {
       const body = await readBody(req, 60 * 1024 * 1024);
       const payload = body.length ? JSON.parse(body.toString('utf-8')) : {};
       const quality = payload.quality === 'original' ? 'original' : 'compact';
-      const deck = payload.deck || JSON.parse(fs.readFileSync(DECK_JSON_PATH, 'utf-8'));
-      if (payload.deck) {
-        fs.writeFileSync(DECK_JSON_PATH, JSON.stringify(deck, null, 2), 'utf-8');
-      }
+      const deck = payload.deck || readDeck(DECK_DIR);
+      requireDelivery(deck,'pptx',DECK_DIR,LIBRARY_DIR);
       const safeTitle = (deck.meta?.title || '景观方案').replace(/[\\/:*?"<>|]/g, '_');
       const fileName = `${safeTitle}_${quality === 'original' ? '原图定稿' : '汇报高清'}.pptx`;
       const outFile = path.join(DECK_DIR, 'exports', fileName);
@@ -934,7 +1010,8 @@ const server = http.createServer(async (req, res) => {
     }
 
     // 10. API: 打包跨设备便携工程包 (.lppt，兼容旧 /api/export-bundle)
-    if ((pathname === '/api/project/export-package' || pathname === '/api/export-bundle') && req.method === 'GET') {
+    if ((pathname === '/api/project/export-package' || pathname === '/api/export-bundle') && ['GET','POST'].includes(req.method)) {
+      const deckOverride=req.method==='POST' ? JSON.parse(await readBody(req,60*1024*1024)).deck : null;
       const includeHistory = urlObj.searchParams.get('includeHistory') !== '0';
       const bundleLibraryDeps = urlObj.searchParams.get('bundleLibrary') !== '0';
       const versionId = String(urlObj.searchParams.get('versionId') || '');
@@ -942,13 +1019,14 @@ const server = http.createServer(async (req, res) => {
         libraryDir: LIBRARY_DIR,
         includeHistory,
         bundleLibraryDeps,
+        deckOverride,
         versionId,
       });
       res.writeHead(200, {
         'Content-Type': 'application/zip',
         'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(pkg.fileName)}`,
         'X-Package-Format': pkg.manifest.format,
-        'X-Package-Version': pkg.manifest.exportedVersion || 'V1',
+        'X-Package-Version': encodeURIComponent(pkg.manifest.exportedVersion || 'V1'),
       });
       res.end(pkg.buffer);
       return;
@@ -967,8 +1045,10 @@ const server = http.createServer(async (req, res) => {
       sendJson(res, 200, { ok: true, config: pub });
       return;
     }
-    if (pathname === '/api/publish/web-bundle' && req.method === 'GET') {
-      const built = await buildStaticWebPresentation(DECK_DIR, { libraryDir: LIBRARY_DIR });
+    if (pathname === '/api/publish/web-bundle' && ['GET','POST'].includes(req.method)) {
+      const deck = req.method==='POST' ? JSON.parse(await readBody(req)).deck : readDeck(DECK_DIR);
+      requireDelivery(deck,'web',DECK_DIR,LIBRARY_DIR);
+      const built = await buildStaticWebPresentation(DECK_DIR, { libraryDir: LIBRARY_DIR, deckOverride:deck });
       res.writeHead(200, {
         'Content-Type': 'application/zip',
         'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(built.zipFileName)}`,
@@ -981,7 +1061,8 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/publish/netlify' && req.method === 'POST') {
       const body = await readBody(req, 60 * 1024 * 1024);
       const payload = body.length ? JSON.parse(body.toString('utf-8')) : {};
-      if (payload.deck) writeDeckAtomic(DECK_DIR, payload.deck);
+      payload.deck ||= readDeck(DECK_DIR);
+      requireDelivery(payload.deck,'netlify',DECK_DIR,LIBRARY_DIR);
       const result = await deployPresentationToNetlify(DECK_DIR, {
         libraryDir: LIBRARY_DIR,
         deckOverride: payload.deck || null,
@@ -994,6 +1075,15 @@ const server = http.createServer(async (req, res) => {
     }
 
     // 11. 静态资源路由
+    if (pathname.startsWith('/links/')) {
+      const rel = pathname.slice('/links/'.length);
+      if (rel === 'manifest.json' || rel.endsWith('/manifest.json')) { res.writeHead(404); res.end('Not Found'); return; }
+      const resolved = resolveContainedStaticFile(path.join(DECK_DIR, 'links'), rel);
+      if (resolved.forbidden) { res.writeHead(403); res.end('Forbidden'); return; }
+      if (resolved.missing) { res.writeHead(404); res.end('Not Found'); return; }
+      serveFile(res, resolved.filePath, true);
+      return;
+    }
     if (pathname.startsWith('/assets/')) {
       const resolved = resolveContainedStaticFile(path.join(DECK_DIR, 'assets'), pathname.slice('/assets/'.length));
       if (resolved.forbidden) { res.writeHead(403); res.end('Forbidden'); return; }
@@ -1013,20 +1103,20 @@ const server = http.createServer(async (req, res) => {
     if (resolvedStudio.missing) { res.writeHead(404); res.end('Not Found'); return; }
     serveFile(res, resolvedStudio.filePath, true);
   } catch (err) {
-    console.error('[serve.mjs error]', err);
-    sendJson(res, 500, { ok: false, error: err.message });
-  }
+    if (!err.status || err.status>=500) console.error('[serve.mjs error]', err);
+    if (!res.headersSent) sendJson(res, err.status || 500, { ok: false, error: err.message });
+  } finally { unlock?.(); }
 });
 
 // Let synchronous exit hooks release ingest thumbnails and detached image workers.
 for (const signal of ['SIGINT','SIGTERM']) process.once(signal, () => process.exit(0));
 (async () => {
   const initialDir = await resolveInitialDeckDir();
-  switchActiveDeckDir(initialDir);
+  initial = openWorkspace(initialDir);
   server.listen(PORT, '127.0.0.1', () => {
     const host = detectHostAgent();
     console.log(`LANDSCAPE_PPT_STUDIO_READY http://127.0.0.1:${PORT}/`);
-    console.log(`  Deck:    ${DECK_DIR}`);
+    console.log(`  Deck:    ${initial.deckDir}`);
     console.log(`  Library: ${LIBRARY_DIR}`);
     if (host) console.log(`  Host:    ${host.name}`);
   });

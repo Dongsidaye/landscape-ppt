@@ -1,3 +1,4 @@
+import { commitRequest } from './document-session.js';
 import { attachLensToElement } from './optical-lens.js';
 import { syncGlassGlider } from './glass-fx.js';
 
@@ -10,7 +11,7 @@ const keyFor = slot => {
   return slot.field.replace(/\[\]/g,()=>'.'+[slot.itemIndex].flat()[index++]);
 };
 async function post(action,body,signal) {
-  const r = await fetch('/api/ingest/'+action,{ method:'POST', headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal });
+  const r = await (action==='commit'?commitRequest:fetch)('api/ingest/'+action,{ method:'POST', headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal });
   const data = await r.json();
   if (!r.ok || !data.ok) throw new Error(data.error || '导入失败');
   return data;
@@ -46,8 +47,8 @@ export function initFolderIngest(hooks) {
   const message = text => { tip.textContent = text; tip.title = text; };
   const itemFor = s => draft.items.get(s.value);
   const pending = () => [...(draft?.items.values() || [])].filter(i=>i.classificationSource==='pending-vision');
-  const src = item => item.projectSrc ? '/'+item.projectSrc.split('/').map(encodeURIComponent).join('/') :
-    '/api/ingest/thumb?token='+encodeURIComponent(draft.token)+'&sourceId='+encodeURIComponent(item.id);
+  const src = item => item.projectSrc ? item.projectSrc.split('/').map(encodeURIComponent).join('/') :
+    'api/ingest/thumb?token='+encodeURIComponent(draft.token)+'&sourceId='+encodeURIComponent(item.id);
   function state() {
     const open = modal.classList.contains('open');
     entry.dataset.state = scan ? 'scanning' : open ? 'active' : draft ? 'has-draft' : 'default';
@@ -204,7 +205,7 @@ export function initFolderIngest(hooks) {
         let data;
         const timer = setInterval(async ()=>{
           try {
-            const r = await fetch('/api/ingest/progress?token='+encodeURIComponent(owner.token),{signal:req.signal});
+            const r = await fetch('api/ingest/progress?token='+encodeURIComponent(owner.token),{signal:req.signal});
             const progress = await r.json();
             if (!data && run===req && progress.batch===batch) {
               req.done = Math.max(req.done,completed+progress.processed);

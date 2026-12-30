@@ -1,3 +1,4 @@
+import { deliverySnapshot } from './delivery.js';
 /* ==========================================================================
    汇报讲稿 / 演讲者备注 + 高清 PDF 导出模块 (studio/src/speaker-notes.js)
    - 在右侧属性台底部挂载「主创汇报讲稿」编辑区（字数与口播时长预估、单页生成/AI润色/全册补全）
@@ -29,9 +30,8 @@ export function initSpeakerNotesAndPdf(hooks) {
     }
     showToast(`正在渲染 ${modeLabel}，请稍候...`, 4000);
     try {
-      await flushSave?.();
-      const deck = getDeck();
-      const res = await fetch('/api/export-pdf', {
+      const deck = await deliverySnapshot(getDeck(),mode);
+      const res = await fetch('api/export-pdf', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ mode, deck }),
@@ -108,7 +108,10 @@ export function initSpeakerNotesAndPdf(hooks) {
       statEl.textContent = c ? `${c} 字 · 约 ${s} 秒` : '未填写';
     };
 
+    let editing=false;
+    textarea.addEventListener('blur',()=>{ editing=false; });
     textarea.addEventListener('input', () => {
+      if (!editing) { pushUndo(); editing=true; }
       slide.speakerNotes = textarea.value;
       updateStat();
       scheduleAutoSave();
@@ -117,21 +120,30 @@ export function initSpeakerNotesAndPdf(hooks) {
     async function requestSingleNotes(useAi) {
       const targetBtn = useAi ? btnPolish : btnGen;
       const oldText = targetBtn.textContent;
+      const reqDeck = getDeck();
+      const reqSlide = slide;
+      const reqSlideId = slide.id;
       btnGen.disabled = true;
       btnPolish.disabled = true;
       targetBtn.textContent = useAi ? '润色中...' : '生成中...';
       try {
-        const res = await fetch('/api/ai/generate-notes', {
+        const res = await fetch('api/ai/generate-notes', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ deck: getDeck(), slideIndex: getCurrentIdx(), useAi }),
+          body: JSON.stringify({ deck: reqDeck, slideIndex: getCurrentIdx(), useAi }),
         });
         const data = await res.json();
         if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        if (getDeck() !== reqDeck || !reqDeck.slides?.some((s) => s === reqSlide || (reqSlideId && s.id === reqSlideId))) {
+          showToast('页面已切换或删除，已忽略过期讲稿结果', 2600);
+          return;
+        }
         pushUndo();
-        slide.speakerNotes = data.notes || '';
-        textarea.value = slide.speakerNotes;
-        updateStat();
+        reqSlide.speakerNotes = data.notes || '';
+        if (textarea.isConnected && getSlide() === reqSlide) {
+          textarea.value = reqSlide.speakerNotes;
+          updateStat();
+        }
         scheduleAutoSave();
         showToast(data.source === 'host-ai' ? '已通过本机宿主 Agent 润色本页讲稿' : '已根据本页图文生成汇报讲稿', 2600);
       } catch (err) {
@@ -151,22 +163,32 @@ export function initSpeakerNotesAndPdf(hooks) {
       btnBatch.textContent = '批量生成中...';
       try {
         const curDeck = getDeck();
-        const res = await fetch('/api/ai/generate-notes', {
+        const slideIds = (curDeck.slides || []).map((s) => s.id);
+        const res = await fetch('api/ai/generate-notes', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ deck: curDeck, allMissing: true, useAi: false }),
         });
         const data = await res.json();
         if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        if (getDeck() !== curDeck) return;
         if (!data.updates?.length) {
           showToast('全部可见页面均已有汇报讲稿', 2400);
         } else {
           pushUndo();
           data.updates.forEach((u) => {
-            if (curDeck.slides?.[u.slideIndex]) curDeck.slides[u.slideIndex].speakerNotes = u.notes;
+            const expectedId = slideIds[u.slideIndex];
+            const targetSlide = expectedId
+              ? curDeck.slides?.find((s) => s.id === expectedId)
+              : curDeck.slides?.[u.slideIndex];
+            if (targetSlide && !String(targetSlide.speakerNotes || '').trim()) {
+              targetSlide.speakerNotes = u.notes;
+            }
           });
-          textarea.value = String(slide.speakerNotes || '');
-          updateStat();
+          if (textarea.isConnected && getSlide() === slide) {
+            textarea.value = String(slide.speakerNotes || '');
+            updateStat();
+          }
           scheduleAutoSave();
           showToast(`已为 ${data.updatedCount} 页缺失讲稿自动补全主创汇报要点`, 3200);
         }

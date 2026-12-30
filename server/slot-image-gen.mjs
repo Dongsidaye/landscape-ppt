@@ -1,3 +1,4 @@
+import { protectAssets } from './asset-leases.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -61,10 +62,10 @@ function reference(opts, dirs) {
   let file;
   if (sourceId && token) {
     file = resolveSessionFile(dirs.getSession(token), sourceId, { imagesOnly: true }).filePath;
-  } else if (typeof src === 'string' && /^(assets|library)\/.+\.(png|jpe?g|webp)$/i.test(src) &&
+  } else if (typeof src === 'string' && /^(assets|links|library)\/.+\.(png|jpe?g|webp)$/i.test(src) &&
       !/[\\\0]/.test(src) && !src.split('/').some(p => !p || p.startsWith('.'))) {
     const [prefix, ...parts] = src.split('/');
-    const root = directory(prefix === 'assets' ? path.join(dirs.deckDir,'assets') : dirs.libraryDir);
+    const root = directory(prefix === 'assets' ? path.join(dirs.deckDir,'assets') : (prefix === 'links' ? path.join(dirs.deckDir,'links') : dirs.libraryDir));
     file = path.join(root, ...parts);
     if (!file.startsWith(root + path.sep)) throw invalid();
   } else throw fail('BAD_REFERENCE', '原图仅限项目、素材库或当前扫描会话');
@@ -234,8 +235,23 @@ function persist(job, deckDir, session) {
     promptMeta: { ...job.prompt.promptMeta, referenceSha256:job.refHash || undefined }, width: job.width, height: job.height, sha256:job.sha,
   };
   let wrote = false, registered;
-  try { fs.writeFileSync(lock,job.id,{flag:'wx'}); }
-  catch { throw fail('ASSET_BUSY','素材清单繁忙，请稍后重试',409); }
+  const lockToken = `${process.pid}-${job.id}`;
+  const acquireManifestLock = () => fs.writeFileSync(lock, lockToken, { flag: 'wx' });
+  try { acquireManifestLock(); }
+  catch {
+    let recovered = false;
+    try {
+      const holder = fs.readFileSync(lock, 'utf8').trim();
+      const pid = Number(holder.split('-')[0]);
+      if (Number.isInteger(pid) && pid > 0) {
+        try { process.kill(pid, 0); }
+        catch (err) {
+          if (err.code === 'ESRCH') { fs.rmSync(lock, { force: true }); acquireManifestLock(); recovered = true; }
+        }
+      }
+    } catch {}
+    if (!recovered) throw fail('ASSET_BUSY', '素材清单繁忙，请稍后重试', 409);
+  }
   try {
     let list = [];
     if (fs.lstatSync(manifest,{throwIfNoEntry:false})) list = JSON.parse(readRegular(manifest).toString());
@@ -272,8 +288,7 @@ export function createImageHandler(dirs) {
   function cleanup() {
     for (const j of jobs.values()) if (j.end && Date.now()-j.end>TTL) dispose(j);
   }
-  setInterval(cleanup,60000).unref();
-  process.once('exit',()=>{for (const j of jobs.values()) dispose(j);});
+
   async function run(job,ref) {
     try {
       if (job.cancelled) return;
@@ -297,7 +312,7 @@ export function createImageHandler(dirs) {
     return {ok:true,jobId:j.id,stage,status:stage,elapsedMs:(j.end || Date.now())-j.start,error,code,width,height,aspect,
       previewUrl:stage==='done' ? base+'/'+j.id+'/preview' : undefined, applied:!!j.applied };
   }
-  return async function images(req,res,pathname) {
+  async function images(req,res,pathname) {
     const send = (n,obj) => sendJson(res,n,obj);
     const {host,origin} = req.headers;
     if (!['127.0.0.1:'+port,'localhost:'+port].includes(host) || req.socket.remoteAddress !== '127.0.0.1' ||
@@ -320,6 +335,7 @@ export function createImageHandler(dirs) {
         const ref = opts.mode==='restyle' ? reference(opts,dirs) : null;
         const job = {id:randomUUID(),start:Date.now(),stage:'prompting',target,prompt,token:opts.token,
           refHash:ref && digest(ref.bytes),sourceId:opts.sourceId,referenceSrc:opts.referenceSrc};
+        if(ref && job.referenceSrc) protectAssets(deckDir,job.referenceSrc);
         jobs.set(job.id,job);
         send(202,status(job));
         setImmediate(()=>run(job,ref));
@@ -353,4 +369,7 @@ export function createImageHandler(dirs) {
       send(err.status || 400,{ok:false,code:err.status ? err.code : 'BAD_REQUEST',error:err.status || !err.code && !(err instanceof SyntaxError) ? err.message : '无法安全读取请求或图片'});
     }
   };
+  images.cleanup=cleanup;
+  images.dispose=()=>{for (const j of jobs.values()) dispose(j);};
+  return images;
 }

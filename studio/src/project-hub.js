@@ -1,3 +1,4 @@
+import { commitRequest, enterWorkspace } from './document-session.js';
 /* ==========================================================================
    方案大厅 (Project Hub)、可视化新建向导、跨方案抽页 & 多语言派生 (studio/src/project-hub.js)
    - 点击左上角品牌标识 (.brand-lockup) 即可呼出整块液态玻璃方案大厅，零顶栏膨胀
@@ -39,7 +40,7 @@ const WIZARD_T09_MODES = [
 ];
 
 export function initProjectHub(hooks) {
-  const { getDeck, getCurrentIdx, flushSave, pushUndo, replaceDeck, setDeckRevision, showToast, openVariablesModal } = hooks;
+  const { getDeck, getCurrentIdx, flushSave, pushUndo, replaceDeck, showToast, openVariablesModal } = hooks;
 
   const backdrop = document.createElement('div');
   backdrop.id = 'projectHubModal';
@@ -91,6 +92,7 @@ export function initProjectHub(hooks) {
                   <option value="south">华南 · 闽粤琼</option>
                   <option value="north">华北 · 京津鲁</option>
                   <option value="southwest">西南 · 川渝滇</option>
+                  <option value="northwest">西北 · 陕甘宁青新</option>
                   <option value="central">华中 · 两湖中原</option>
                   <option value="northeast">东北 · 严寒地区</option>
                 </select>
@@ -280,7 +282,7 @@ export function initProjectHub(hooks) {
     list.forEach((p) => {
       const dots = THEME_DOTS[p.theme] || ['#111', '#F9D177'];
       const thumbUrl = p.coverImg
-        ? `/api/hub/thumb?dir=${encodeURIComponent(p.dir)}&src=${encodeURIComponent(p.coverImg)}`
+        ? `api/hub/thumb?dir=${encodeURIComponent(p.dir)}&src=${encodeURIComponent(p.coverImg)}`
         : '';
       const card = document.createElement('div');
       card.className = `hub-proj-card${p.isCurrent ? ' is-current' : ''}`;
@@ -306,19 +308,14 @@ export function initProjectHub(hooks) {
       card.querySelector('[data-act="open"]').addEventListener('click', async () => {
         try {
           await flushSave?.();
-          const res = await fetch('/api/project/switch', {
+          const res = await fetch('api/project/switch', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ deckDir: p.dir }),
           });
           const data = await res.json();
           if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
-          const dr = await fetch('/api/deck', { cache: 'no-store' });
-          setDeckRevision?.(dr.headers.get('X-Deck-Revision') || '');
-          const nextDeck = await dr.json();
-          replaceDeck(nextDeck);
-          close();
-          showToast(`已切换至方案「${p.title}」`, 2800);
+          await enterWorkspace(res);
         } catch (err) {
           showToast(`切换方案失败：${err.message}`, 3600);
         }
@@ -334,7 +331,7 @@ export function initProjectHub(hooks) {
 
   async function refreshProjects() {
     try {
-      const res = await fetch('/api/hub/projects');
+      const res = await fetch('api/hub/projects');
       const data = await res.json();
       projectsCache = data.projects || [];
       backdrop.querySelector('#hubCountBadge').textContent = `共 ${projectsCache.length} 个方案`;
@@ -361,7 +358,7 @@ export function initProjectHub(hooks) {
     cherrySelected.clear();
     updateCherryFooter();
     try {
-      const res = await fetch('/api/hub/cherry-pick/inspect', {
+      const res = await fetch('api/hub/cherry-pick/inspect', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sourceDir, packageBase64 }),
@@ -376,7 +373,7 @@ export function initProjectHub(hooks) {
       }
       cherrySource.slides.forEach((s) => {
         const thumbUrl = (cherrySource.sourceDir && s.previewImg)
-          ? `/api/hub/thumb?dir=${encodeURIComponent(cherrySource.sourceDir)}&src=${encodeURIComponent(s.previewImg)}`
+          ? `api/hub/thumb?dir=${encodeURIComponent(cherrySource.sourceDir)}&src=${encodeURIComponent(s.previewImg)}`
           : '';
         const card = document.createElement('button');
         card.type = 'button';
@@ -456,7 +453,7 @@ export function initProjectHub(hooks) {
     btn.disabled = true; btn.textContent = '正在创建工程...';
     try {
       await flushSave?.();
-      const res = await fetch('/api/hub/create', {
+      const res = await fetch('api/hub/create', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -474,10 +471,7 @@ export function initProjectHub(hooks) {
       });
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
-      if (data.revision) setDeckRevision?.(data.revision);
-      replaceDeck(data.deck);
-      close();
-      showToast(`已创建并打开新方案（${data.slideCount} 页）`, 3200);
+      await enterWorkspace(res);
     } catch (err) {
       showToast(`创建方案失败：${err.message}`, 4000);
     } finally {
@@ -515,8 +509,7 @@ export function initProjectHub(hooks) {
     btn.disabled = true; btn.textContent = '抽页拷贝中...';
     try {
       await flushSave?.();
-      pushUndo?.();
-      const res = await fetch('/api/hub/cherry-pick/commit', {
+      const res = await commitRequest('api/hub/cherry-pick/commit', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -529,7 +522,7 @@ export function initProjectHub(hooks) {
       });
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
-      if (data.revision) setDeckRevision?.(data.revision);
+      pushUndo?.();
       replaceDeck(data.deck, data.insertAt);
       close();
       showToast(`已成功抽入 ${data.extractedCount} 页（自动拷贝 ${data.copiedAssets} 个独立图片素材）`, 3600);
@@ -554,7 +547,7 @@ export function initProjectHub(hooks) {
     try {
       await flushSave?.();
       const switchTo = backdrop.querySelector('#locSwitchAfter').checked;
-      const res = await fetch('/api/project/localize', {
+      const res = await fetch('api/project/localize', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -566,10 +559,7 @@ export function initProjectHub(hooks) {
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
       if (switchTo && data.deck) {
-        if (data.revision) setDeckRevision?.(data.revision);
-        replaceDeck(data.deck, 0);
-        close();
-        showToast(`已派生并切换至多语言副本「${data.title}」（转换 ${data.transformedFields} 处文本）`, 3800);
+        await enterWorkspace(res);
       } else {
         resultBox.hidden = false;
         resultBox.textContent = `✓ 已生成独立多语言副本「${data.title}」（${data.slideCount} 页，转换 ${data.transformedFields} 处），中文母稿未受影响。`;

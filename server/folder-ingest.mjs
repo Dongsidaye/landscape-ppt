@@ -1,3 +1,4 @@
+import { writeDeckAtomic } from './project-manager.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -5,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { syncGlobalMasterplan, archiveOldImage } from '../studio/src/features.js';
 import JSZip from 'jszip';
 import { buildRecommendations, buildWarnings, slideSlots } from './ingest-slots.mjs';
+import { ensureLinksDir, registerExternalMirror } from './link-manager.mjs';
 
 const IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp']);
 const DOCUMENT_EXTS = new Set(['.xlsx', '.csv', '.txt', '.md']);
@@ -78,67 +80,8 @@ function aspectHint(width, height) {
   return { aspect: Number(ratio.toFixed(3)), shape: 'landscape' };
 }
 
-export function verifiedImageDimensions(buffer, ext) {
-  if (ext === '.png') {
-    if (buffer.length < 24 || !buffer.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) || buffer.toString('ascii', 12, 16) !== 'IHDR') return null;
-    const w = buffer.readUInt32BE(16);
-    const h = buffer.readUInt32BE(20);
-    return w > 0 && h > 0 ? { w, h } : null;
-  }
-  if (ext === '.jpg' || ext === '.jpeg') {
-    if (buffer.length < 4 || buffer[0] !== 0xff || buffer[1] !== 0xd8) return null;
-    let offset = 2;
-    while (offset + 3 < buffer.length) {
-      if (buffer[offset] !== 0xff) { offset += 1; continue; }
-      while (offset < buffer.length && buffer[offset] === 0xff) offset += 1;
-      const marker = buffer[offset++];
-      if (marker === 0x00 || marker === 0xd8 || marker === 0xd9 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue;
-      if (offset + 1 >= buffer.length) return null;
-      const segmentLength = buffer.readUInt16BE(offset);
-      if (segmentLength < 2 || offset + segmentLength > buffer.length) return null;
-      if ((marker >= 0xc0 && marker <= 0xcf) && ![0xc4, 0xc8, 0xcc].includes(marker)) {
-        if (segmentLength < 7) return null;
-        const h = buffer.readUInt16BE(offset + 3);
-        const w = buffer.readUInt16BE(offset + 5);
-        return w > 0 && h > 0 ? { w, h } : null;
-      }
-      offset += segmentLength;
-    }
-    return null;
-  }
-  if (ext === '.webp') {
-    if (buffer.length < 30 || buffer.toString('ascii', 0, 4) !== 'RIFF' || buffer.toString('ascii', 8, 12) !== 'WEBP') return null;
-    let offset = 12;
-    while (offset + 8 <= buffer.length) {
-      const chunk = buffer.toString('ascii', offset, offset + 4);
-      const size = buffer.readUInt32LE(offset + 4);
-      const data = offset + 8;
-      if (data + Math.min(size, 10) > buffer.length) return null;
-      if (chunk === 'VP8X' && size >= 10) {
-        const w = 1 + buffer.readUIntLE(data + 4, 3);
-        const h = 1 + buffer.readUIntLE(data + 7, 3);
-        return { w, h };
-      }
-      if (chunk === 'VP8 ' && size >= 10 && buffer[data + 3] === 0x9d && buffer[data + 4] === 0x01 && buffer[data + 5] === 0x2a) {
-        const w = buffer.readUInt16LE(data + 6) & 0x3fff;
-        const h = buffer.readUInt16LE(data + 8) & 0x3fff;
-        return w > 0 && h > 0 ? { w, h } : null;
-      }
-      if (chunk === 'VP8L' && size >= 5 && buffer[data] === 0x2f) {
-        const b1 = buffer[data + 1];
-        const b2 = buffer[data + 2];
-        const b3 = buffer[data + 3];
-        const b4 = buffer[data + 4];
-        return {
-          w: 1 + b1 + ((b2 & 0x3f) << 8),
-          h: 1 + ((b2 & 0xc0) >> 6) + (b3 << 2) + ((b4 & 0x3f) << 10),
-        };
-      }
-      offset = data + size + (size % 2);
-    }
-  }
-  return null;
-}
+import { verifiedImageDimensions } from './library.mjs';
+export { verifiedImageDimensions };
 
 function classifyImage(filePath, rootPath) {
   const relPath = path.relative(rootPath, filePath).split(path.sep).join('/');
@@ -551,17 +494,25 @@ export async function commitIngest({ session, deck, deckDir, mappings = [], docu
   const next = structuredClone(deck);
   const assetsDir = path.join(deckDir, 'assets');
   if (!fs.lstatSync(assetsDir).isDirectory()) throw new Error('项目素材目录无效');
+  const linksDir = ensureLinksDir(deckDir);
   const names = new Set(fs.readdirSync(assetsDir).map(name => name.toLowerCase()));
+  const linkNames = new Set(fs.readdirSync(linksDir).map(name => name.toLowerCase()));
   const sources = new Map(), targets = new Set(), changes = [];
   function select(sourceId, kind) {
     const { item, filePath } = resolveSessionFile(session, sourceId);
     if (item.kind !== kind) throw new Error('素材类型与目标不匹配');
     if (item.projectSrc) return { item, filePath, original: item.projectSrc, src: item.projectSrc };
     if (!sources.has(sourceId)) {
-      const original = `assets/${safeAssetName(item.name, names)}`;
-      // Native export recognizes PNG/JPEG headers only. Preserve the original WebP too.
-      const src = item.ext === 'webp' ? `assets/${safeAssetName(`${safeAssetStem(item.name)}.png`, names)}` : original;
-      sources.set(sourceId, { original, src });
+      if (item.kind === 'image') {
+        const ext = item.ext === 'webp' ? 'png' : item.ext.replace(/^jpeg$/, 'jpg');
+        const preferredName = item.ext === 'webp' ? `${safeAssetStem(item.name)}.png` : `${safeAssetStem(item.name)}.${ext}`;
+        const linkFile = safeAssetName(preferredName, linkNames);
+        const src = `links/${linkFile}`;
+        sources.set(sourceId, { original: src, src, isExternalImage: true, convertWebp: item.ext === 'webp', sourcePath: filePath });
+      } else {
+        const original = `assets/${safeAssetName(item.name, names)}`;
+        sources.set(sourceId, { original, src: original, isExternalImage: false });
+      }
     }
     return { item, filePath, ...sources.get(sourceId) };
   }
@@ -612,35 +563,41 @@ export async function commitIngest({ session, deck, deckDir, mappings = [], docu
 
   // No await between the revision check and atomic replacement, including asset copies.
   const deckPath = path.join(deckDir, 'deck.json');
-  const tmp = `${deckPath}.${crypto.randomUUID()}.tmp`;
-  const serialized = JSON.stringify(next, null, 2);
   assertDeckCurrent(session, JSON.parse(fs.readFileSync(deckPath, 'utf8')));
   if (!fs.lstatSync(assetsDir).isDirectory()) throw new Error('项目素材目录已变化');
   const snapshot = saveSnapshot(deck, '素材智能导入前快照', 'ingest');
   const written = [];
   try {
-    for (const [sourceId, { original, src }] of sources) {
+    const externalMirrors = [];
+    for (const [sourceId, { original, src, isExternalImage, convertWebp, sourcePath }] of sources) {
       const { filePath } = resolveSessionFile(session, sourceId);
-      const dest = path.join(deckDir, original);
-      fs.copyFileSync(filePath, dest, fs.constants.COPYFILE_EXCL);
-      written.push(dest);
-      resolveSessionFile(session, sourceId);
-      if (original !== src) {
+      const dest = path.join(deckDir, src);
+      if (convertWebp) {
         const png = path.join(session.cacheDir, `${sourceId}.png`);
-        const result = spawnSync('/usr/bin/sips', ['-s', 'format', 'png', dest, '--out', png], { timeout: 20000, stdio: 'ignore' });
+        const result = spawnSync('/usr/bin/sips', ['-s', 'format', 'png', filePath, '--out', png], { timeout: 20000, stdio: 'ignore' });
         if (result.status !== 0 || fs.statSync(png).size > MAX_FILE_BYTES || !verifiedImageDimensions(fs.readFileSync(png), '.png')) {
           throw new Error('WebP 无法转换为原生 PPTX 兼容图片');
         }
-        const compatible = path.join(deckDir, src);
-        fs.copyFileSync(png, compatible, fs.constants.COPYFILE_EXCL);
-        written.push(compatible);
+        fs.copyFileSync(png, dest, fs.constants.COPYFILE_EXCL);
+        written.push(dest);
+      } else {
+        fs.copyFileSync(filePath, dest, fs.constants.COPYFILE_EXCL);
+        written.push(dest);
+        resolveSessionFile(session, sourceId);
+      }
+      if (isExternalImage) {
+        externalMirrors.push({ projectSrc: src, externalPath: sourcePath || filePath, isConverted: Boolean(convertWebp) });
       }
     }
-    fs.writeFileSync(tmp, serialized, { flag: 'wx' });
     assertDeckCurrent(session, JSON.parse(fs.readFileSync(deckPath, 'utf8')));
-    fs.renameSync(tmp, deckPath);
+    writeDeckAtomic(deckDir,next);
+    for (const m of externalMirrors) {
+      try {
+        registerExternalMirror(deckDir, { projectSrc: m.projectSrc, externalPath: m.isConverted ? '' : m.externalPath });
+      } catch (_) {}
+    }
   } catch (err) {
-    for (const file of [tmp, ...written, path.join(deckDir, 'snapshots', `${snapshot.id}.json`)]) {
+    for (const file of [...written, path.join(deckDir, 'snapshots', `${snapshot.id}.json`)]) {
       try { fs.rmSync(file, { force: true }); } catch (cleanupError) { console.warn('导入清理失败', cleanupError.message); }
     }
     throw err;

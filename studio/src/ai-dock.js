@@ -7,6 +7,7 @@
 import { uid } from './features.js';
 import { iconHtml } from './icons.js';
 import { attachLensToElement } from './optical-lens.js';
+import { startVoiceWave, stopVoiceWave } from './motion-prism.js';
 
 const PROVIDER_PRESETS = {
   ark:      { baseUrl: 'https://ark.cn-beijing.volces.com/api/v3', model: 'doubao-seed-2-0-pro-260215' },
@@ -72,7 +73,7 @@ export function initAiDock(ctx) {
 
   async function refreshAiConfig() {
     try {
-      const r = await fetch('/api/ai/config');
+      const r = await fetch('api/ai/config');
       const j = await r.json();
       if (j.ok && j.config) {
         aiConfig = j.config;
@@ -92,7 +93,6 @@ export function initAiDock(ctx) {
           voiceSel.value = (aiConfig.voiceEngine === 'whisper' && aiConfig.hasLocalWhisper === false)
             ? 'browser'
             : (aiConfig.voiceEngine || 'browser');
-          voiceSel.dispatchEvent(new Event('lg:sync'));
         }
         document.getElementById('aiCfgAutoSend').checked = aiConfig.autoSendVoice !== false;
         const hostName = aiConfig.hostAgent?.name || '当前宿主 Agent';
@@ -164,7 +164,7 @@ export function initAiDock(ctx) {
             agyBtn.disabled = true;
             agyBtn.textContent = '派发中...';
             try {
-              const r = await fetch('/api/ai/dispatch-host', {
+              const r = await fetch('api/ai/dispatch-host', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -204,51 +204,61 @@ export function initAiDock(ctx) {
     messagesEl.scrollTop = messagesEl.scrollHeight;
   }
 
-  function executeAiActions(actions) {
+  function executeAiActions(actions, targetSlide = null) {
     if (!Array.isArray(actions) || !actions.length) return 0;
+    const slide = targetSlide || ctx.getCurrentSlide();
     let applied = 0;
+    let pushedUndo = false;
+    const ensureOnceUndo = () => {
+      if (!pushedUndo && ctx.pushUndo) { ctx.pushUndo(); pushedUndo = true; }
+    };
+    let needRerenderAll = false;
+    let needSyncToc = false;
     actions.forEach((act) => {
       if (!act || !act.type) return;
-      const slide = ctx.getCurrentSlide();
       if (act.type === 'patch_slide_data' && act.patch && slide) {
-        ctx.commitChange(() => {
-          deepMergeData(slide.data, act.patch);
-        }, { syncToc: slide.type === 'T03' });
+        ensureOnceUndo();
+        deepMergeData(slide.data, act.patch);
+        if (slide.type === 'T03') needSyncToc = true;
         applied++;
       } else if (act.type === 'set_global') {
         if (act.theme) { ctx.applyGlobalTheme(act.theme); applied++; }
         if (act.logoMode) {
-          ctx.commitChange(() => { ctx.getDeck().global.logoMode = act.logoMode; }, { rerenderAll: true });
+          ensureOnceUndo();
+          ctx.getDeck().global.logoMode = act.logoMode;
+          needRerenderAll = true;
           applied++;
         }
       } else if (act.type === 'set_meta' && act.footerEn) {
-        ctx.commitChange(() => { ctx.getDeck().meta.footerEn = act.footerEn; }, { rerenderAll: true });
+        ensureOnceUndo();
+        ctx.getDeck().meta.footerEn = act.footerEn;
+        needRerenderAll = true;
         applied++;
       } else if (act.type === 'add_annotation' && act.annotation && slide) {
-        ctx.commitChange(() => {
-          slide.annotations = slide.annotations || [];
-          slide.annotations.push({ id: uid('ann'), color: '#FF3B30', ...act.annotation });
-        });
+        ensureOnceUndo();
+        slide.annotations = slide.annotations || [];
+        const ann = { id: uid('ann'), color: '#FF3B30', ...act.annotation };
+        if (!ann.label && ann.text) { ann.label = ann.text; delete ann.text; }
+        slide.annotations.push(ann);
         applied++;
       } else if (act.type === 'add_t09_legend_vector' && slide?.type === 'T09') {
-        ctx.commitChange(() => {
-          const lgId = uid('lg');
-          slide.data.legendLines = slide.data.legendLines || [];
-          slide.data.vectors = slide.data.vectors || [];
-          const lg = { id: lgId, kind: 'line', color: '#00E5FF', width: 5, dash: 'solid', arrow: true, visible: true, label: 'AI 新增动线', ...(act.legend || {}) };
-          slide.data.legendLines.push(lg);
-          if (act.vector?.points?.length) {
-            slide.data.vectors.push({ id: uid('vec'), legendId: lgId, kind: lg.kind, color: lg.color, width: lg.width, dash: lg.dash, arrow: !!lg.arrow, smooth: !!lg.smooth, points: act.vector.points, label: act.vector.label || '' });
-          }
-        });
+        ensureOnceUndo();
+        const lgId = uid('lg');
+        slide.data.legendLines = slide.data.legendLines || [];
+        slide.data.vectors = slide.data.vectors || [];
+        const lg = { id: lgId, kind: 'line', color: '#00E5FF', width: 5, dash: 'solid', arrow: true, visible: true, label: 'AI 新增动线', ...(act.legend || {}) };
+        slide.data.legendLines.push(lg);
+        if (act.vector?.points?.length) {
+          slide.data.vectors.push({ id: uid('vec'), legendId: lgId, kind: lg.kind, color: lg.color, width: lg.width, dash: lg.dash, arrow: !!lg.arrow, smooth: !!lg.smooth, points: act.vector.points, label: act.vector.label || '' });
+        }
         applied++;
       } else if (act.type === 'switch_plant_region' && act.region && slide?.type === 'T11B') {
         ctx.switchPlantRegion(slide, act.region);
         applied++;
       } else if (act.type === 'slide_op') {
         if (act.op === 'goto' && Number.isFinite(act.index)) ctx.goTo(act.index);
-        else if (act.op === 'show' && slide) ctx.commitChange(() => { slide.hidden = false; }, { rerenderAll: true, syncToc: true });
-        else if (act.op === 'hide' && slide) ctx.commitChange(() => { slide.hidden = true; }, { rerenderAll: true, syncToc: true });
+        else if (act.op === 'show' && slide) { ensureOnceUndo(); slide.hidden = false; needRerenderAll = true; needSyncToc = true; }
+        else if (act.op === 'hide' && slide) { ensureOnceUndo(); slide.hidden = true; needRerenderAll = true; needSyncToc = true; }
         else if (act.op === 'dup' || act.op === 'fav') ctx.handleSlideOp(act.op, ctx.getCurrentIdx());
         applied++;
       } else if (act.type === 'insert_slide' && act.slideType) {
@@ -256,6 +266,9 @@ export function initAiDock(ctx) {
         applied++;
       }
     });
+    if (pushedUndo && ctx.afterBatchChange) {
+      ctx.afterBatchChange({ rerenderAll: needRerenderAll, syncToc: needSyncToc });
+    }
     syncSlideContext();
     return applied;
   }
@@ -272,12 +285,13 @@ export function initAiDock(ctx) {
     chatHistory.push({ role: 'user', content: msg });
 
     isBusy = true;
+    bar.classList.add('thinking');
     btnSend.disabled = true;
     btnSend.innerHTML = '<span>思考中...</span>';
     try {
       const deck = ctx.getDeck();
       const slide = ctx.getCurrentSlide();
-      const r = await fetch('/api/ai/chat', {
+      const r = await fetch('api/ai/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -292,7 +306,11 @@ export function initAiDock(ctx) {
       });
       const j = await r.json();
       if (!r.ok || !j.ok) throw new Error(j.error || `HTTP ${r.status}`);
-      const count = executeAiActions(j.actions || []);
+      if (ctx.getDeck() !== deck || (slide && !deck.slides?.includes(slide))) {
+        appendBubble('assistant', '请求期间页面或工程已切换，已忽略过期操作。');
+        return;
+      }
+      const count = executeAiActions(j.actions || [], slide);
       if (j.handoffPrompt && j.autoCopyHostPrompt !== false) {
         try { await navigator.clipboard.writeText(j.handoffPrompt); } catch (_) {}
       }
@@ -310,18 +328,21 @@ export function initAiDock(ctx) {
       appendBubble('assistant', `请求失败：${err.message}`, { needConfig: true });
     } finally {
       isBusy = false;
+      bar.classList.remove('thinking');
       btnSend.disabled = false;
       btnSend.innerHTML = `${iconHtml('send')}<span>发送</span>`;
     }
   }
 
   // ---------- 双引擎语音识别（本地 GPU Whisper / 浏览器实时语音） ----------
-  function setRecordingUi(on, statusText = '') {
+  function setRecordingUi(on, statusText = '', stream = null) {
     isRecording = on;
     btnMic.classList.toggle('recording', on);
     bar.classList.toggle('recording', on);
     voiceStatusEl.textContent = statusText;
     voiceStatusEl.classList.toggle('show', !!statusText);
+    if (on) startVoiceWave(stream);
+    else stopVoiceWave();
   }
 
   async function startWhisperRecording() {
@@ -342,7 +363,7 @@ export function initAiDock(ctx) {
         if (blob.size < 400) { setRecordingUi(false, ''); return; }
         setRecordingUi(false, '本地 Whisper 识别中...');
         try {
-          const r = await fetch('/api/ai/asr', { method: 'POST', headers: { 'Content-Type': 'audio/webm' }, body: blob });
+          const r = await fetch('api/ai/asr', { method: 'POST', headers: { 'Content-Type': 'audio/webm' }, body: blob });
           const j = await r.json();
           setRecordingUi(false, '');
           if (j.ok && j.text) {
@@ -360,7 +381,7 @@ export function initAiDock(ctx) {
       };
       mediaRecorder.start();
       recSec = 0;
-      setRecordingUi(true, '录音 0s · 再点停');
+      setRecordingUi(true, '聆听中 0s · 再点停', mediaStream);
       recTimer = setInterval(() => {
         recSec++;
         voiceStatusEl.textContent = `录音 ${recSec}s · 再点停`;
@@ -485,7 +506,7 @@ export function initAiDock(ctx) {
       voiceEngine: document.getElementById('aiCfgVoice').value,
       autoSendVoice: document.getElementById('aiCfgAutoSend').checked,
     };
-    const r = await fetch('/api/ai/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    const r = await fetch('api/ai/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
     const j = await r.json();
     if (j.ok) {
       await refreshAiConfig();
@@ -496,6 +517,7 @@ export function initAiDock(ctx) {
 
   // 快捷键 Alt+M 快捷启停语音修改
   document.addEventListener('keydown', (e) => {
+    if(e.defaultPrevented || e.isComposing || document.querySelector('.modal-backdrop.open, #aiImgPopover:not([hidden])')) return;
     if (e.altKey && e.key.toLowerCase() === 'm') {
       e.preventDefault();
       toggleVoiceRecording();

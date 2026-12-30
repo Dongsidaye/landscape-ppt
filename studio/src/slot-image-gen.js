@@ -13,7 +13,7 @@ const themes = {
 };
 const regions = {east:'华东',south:'华南',north:'华北',southwest:'西南',northwest:'西北',central:'华中',northeast:'东北'};
 const types = {T01:'封面',T02:'目录',T03:'章节',T04:'分区',T07A:'海报',T07B:'文化',T08:'客群',T09:'总平意向',T10:'效果图',T11A:'部品',T11B:'苗木',T13:'封底',T14:'区位',T15:'策略',T16:'细节',generic:'通用'};
-const api = '/api/ai/generate-image';
+const api = 'api/ai/generate-image';
 const wait = ms => new Promise(resolve=>setTimeout(resolve,ms));
 const esc = text=>String(text??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const img = url=>'<img src="'+esc(url)+'" alt="">';
@@ -24,6 +24,7 @@ async function request(url,body,method=body?'POST':'GET') {
   const r = await fetch(url,{method,headers:{'Content-Type':'application/json'},body:body ? JSON.stringify(body):undefined});
   const data = await r.json();
   if (!r.ok || !data.ok) throw new Error([data.code,data.error].filter(Boolean).join(' · '));
+  if (data.previewUrl?.startsWith('/api/')) data.previewUrl = data.previewUrl.slice(1);
   return data;
 }
 const discard = id => id && request(api+'/'+id,null,'DELETE').catch(()=>{});
@@ -34,6 +35,7 @@ export function openSlotImage(slotKey) {
 export function initSlotImageGen(hooks) {
   const box = document.createElement('aside'), pill = document.createElement('div');
   box.id='aiImgPopover';
+  box.tabIndex=-1;
   box.setAttribute('aria-label','槽位 AI 配图');
   pill.id='aiImgTaskPill';
   document.body.append(box,pill);
@@ -50,6 +52,7 @@ export function initSlotImageGen(hooks) {
     if (active) {
       syncAllGlassGliders(active.el);
       limitPosition();
+      if (!box.contains(document.activeElement)) box.focus({ preventScroll: true });
     }
     pills();
   }
@@ -82,6 +85,14 @@ export function initSlotImageGen(hooks) {
     e.stopPropagation();
     if (e.key==='Escape') { closeGlassSelectMenu(); focus(null); }
   };
+  window.addEventListener('keydown',e=>{
+    if (e.defaultPrevented || e.isComposing || e.key!=='Escape') return;
+    if (box.hidden || document.querySelector('#lgSelectPortal.open')) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    closeGlassSelectMenu();
+    focus(null);
+  },true);
   document.addEventListener('click',e=>{
     const b=e.target.closest('[data-ai-slot]');
     if (b) { e.stopPropagation(); openSlotImage(b.dataset.aiSlot); }
@@ -158,7 +169,7 @@ export function initSlotImageGen(hooks) {
   async function preview(t,initial=false) {
     const seq=++t.previewSeq;
     try {
-      const preview=await request('/api/ai/image-prompt-preview',t.opts);
+      const preview=await request('api/ai/image-prompt-preview',t.opts);
       if (seq!==t.previewSeq || !tasks.has(t)) return;
       const {target,host}=preview;
       if (initial) {
@@ -169,7 +180,7 @@ export function initSlotImageGen(hooks) {
         t.q('.aig-host').textContent=!host.installed?'未安装 agy':host.authenticated===true?'agy 已认证 · 额度待测':host.authenticated===false?'agy 未登录':'agy 认证待核实';
         const src=target.currentSrc;
         if (!t.detail.token && /^(assets|library)\//.test(src)) {
-          t.original='/'+src.split('/').map(encodeURIComponent).join('/');
+          t.original=src.split('/').map(encodeURIComponent).join('/');
           t.referenceSrc=src;
         }
         if (t.original) t.q('.aig-original').innerHTML=img(t.original);

@@ -1,3 +1,7 @@
+import { bindLegacyScale } from './deck-model.mjs';
+import { initWorkspaceTools, displayTitle } from './workspace-ui.js';
+import { deliverySnapshot, downloadProject, downloadWeb } from './delivery.js';
+import { protectedRefs, startDocument, scheduleAutoSave, flushSave, discardAndReload, overwriteConfirmed, keepConflictCopy } from './document-session.js';
 import { ARCHETYPE_CATALOG, T09_VECTOR_PRESETS, DRAW_STYLE_TEMPLATES, DEFAULT_IMAGE_ADJUST, T01_COVER_LAYOUTS, T08_AUDIENCE_PRESETS, createSlideTemplate } from './presets.js';
 import { renderSlideElement, syncDistributedIn, applyDistChars, applyFontScalesIn, ensureT09ClosedLoop, resolveT09VectorStyle, resolveEffectiveBgFocal, getT11aTrackSpec } from './renderer.js';
 import { uid, archiveOldImage, syncGlobalMasterplan, runPreflightAudit, bindAnnotationInteractions } from './features.js';
@@ -17,6 +21,11 @@ import { initDeckHygiene } from './deck-hygiene.js';
 import { initProjectHub } from './project-hub.js';
 import { initPlanScaleTools } from './plan-scale-ui.js';
 import { initVariablesAndConsistency } from './variables-ui.js';
+import { initLinksManager } from './links-manager.js';
+import { initAssetLibrary } from './asset-library.js';
+import { initCadOverlay } from './cad-overlay.js';
+import { initMotionPrism } from './motion-prism.js';
+import { initProTools } from './pro-tools.js';
 
 function escHtml(s) {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -40,7 +49,6 @@ const stageViewport = document.querySelector('.stage-viewport');
 const thumbList = document.getElementById('thumbList');
 const inspTitle = document.getElementById('inspTitle');
 const inspBody = document.getElementById('inspBody');
-const saveStatus = document.getElementById('saveStatus');
 const slideCounter = document.getElementById('slideCounter');
 const metaCode = document.getElementById('metaCode');
 const metaName = document.getElementById('metaName');
@@ -56,7 +64,6 @@ const savedSlidesPane = document.getElementById('savedSlidesPane');
 const savedSlidesCount = document.getElementById('savedSlidesCount');
 const tabStdArchetypes = document.getElementById('tabStdArchetypes');
 const tabSavedSlides = document.getElementById('tabSavedSlides');
-let savedFilterType = 'ALL';
 
 const pptxImportModal = document.getElementById('pptxImportModal');
 const pptxImportList = document.getElementById('pptxImportList');
@@ -65,13 +72,6 @@ const impSelCount = document.getElementById('impSelCount');
 const btnCommitPptxImport = document.getElementById('btnCommitPptxImport');
 const btnImpSelectAll = document.getElementById('btnImpSelectAll');
 const importModeSelect = document.getElementById('importModeSelect');
-
-const snapshotsModal = document.getElementById('snapshotsModal');
-const snapMilestonesPane = document.getElementById('snapMilestonesPane');
-const snapHistoryImgsPane = document.getElementById('snapHistoryImgsPane');
-const snapList = document.getElementById('snapList');
-const historyImgsGrid = document.getElementById('historyImgsGrid');
-const snapNameInput = document.getElementById('snapNameInput');
 
 const preflightModal = document.getElementById('preflightModal');
 const preflightSummary = document.getElementById('preflightSummary');
@@ -131,7 +131,7 @@ let impSession = { token: null, slides: [], selected: new Set() };
 let t10Interact = 'pan';
 let excelTargetKey = 'summaryRows';
 let dragSlideIdx = null;
-let saveTimer = null, saving = Promise.resolve();
+
 let toastTimer = null;
 
 // 中央舞台缩放与平移状态
@@ -184,64 +184,17 @@ function updateUndoButtons() {
   document.getElementById('btnRedo').disabled = redoStack.length === 0;
 }
 
-function scheduleAutoSave() {
-  saveStatus.textContent = '保存中...';
-  saveStatus.title = '正在自动保存至本地 deck.json...';
-  saveStatus.classList.add('saving');
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(saveNow, 300);
-}
-
-let deckRevision = '';
 let speakerNotesCtrl = null;
 let revisionHubCtrl = null;
 let deckHygieneCtrl = null;
-let projectHubCtrl = null;
 let planScaleCtrl = null;
 let variablesCtrl = null;
-
-function saveNow(force = false) {
-  clearTimeout(saveTimer);
-  saveTimer = null;
-  saving = saving.then(async () => {
-    try {
-      const headers = { 'Content-Type': 'application/json' };
-      if (deckRevision && !force) headers['X-Expected-Deck-Revision'] = deckRevision;
-      if (force) headers['X-Force-Deck-Write'] = '1';
-      const r = await fetch(force ? '/api/deck?force=1' : '/api/deck', {
-        method: 'PUT',
-        headers,
-        body: JSON.stringify(deck),
-      });
-      if (r.status === 409) {
-        const conflict = await r.json().catch(() => ({}));
-        saveStatus.textContent = '并发冲突';
-        saveStatus.title = conflict.error || '另一窗口已更新 deck.json';
-        saveStatus.classList.remove('saving');
-        deckHygieneCtrl?.showConflictDialog?.(conflict);
-        return;
-      }
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      const data = await r.json().catch(() => ({}));
-      const nextRev = r.headers.get('X-Deck-Revision') || data.revision;
-      if (nextRev) deckRevision = nextRev;
-      const t = new Date().toLocaleTimeString('zh-CN', { hour12: false });
-      saveStatus.textContent = `已自动保存 ${t}`;
-      saveStatus.title = `已自动保存至本地 deck.json (${t})`;
-      saveStatus.classList.remove('saving');
-    } catch (e) {
-      saveStatus.textContent = '保存失败';
-      saveStatus.title = '自动保存失败，请检查本地服务';
-      console.error(e);
-    }
-  });
-  return saving;
-}
-
-async function flushSave() {
-  await (saveTimer ? saveNow() : saving);
-  if (saveStatus.classList.contains('saving')) throw new Error('请等待画布保存完成');
-}
+let linksManagerCtrl = null;
+let assetLibraryCtrl = null;
+let cadOverlayCtrl = null;
+let proToolsCtrl = null;
+let fileVersionCtrl = null;
+let lastAnimatedSlideIdx = -1;
 
 function commitChange(fn, { rerenderAll = false, syncToc = false } = {}) {
   pushUndoSnapshot();
@@ -274,13 +227,14 @@ async function uploadImageFile(file) {
     rd.onerror = reject;
     rd.readAsDataURL(file);
   });
-  const res = await fetch('/api/upload', {
+  const res = await fetch('api/upload', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ filename: file.name, dataUrl }),
   });
   const j = await res.json();
   if (!res.ok || !j.ok) throw new Error(j.error || '上传失败');
+  setTimeout(() => linksManagerCtrl?.refresh?.(), 80);
   return j;
 }
 
@@ -449,10 +403,17 @@ function renderActiveSlide() {
     selectedAnnId,
   });
   deckEl.appendChild(el);
+  if (lastAnimatedSlideIdx !== currentIdx) {
+    el.classList.add('mp-enter');
+    lastAnimatedSlideIdx = currentIdx;
+  }
   applyFontScalesIn(el, slide);
   syncDistributedIn(el);
+  linksManagerCtrl?.decorateSlideDom?.(el, { isEdit: false });
   highlightTextOverflowsIn(el);
   bindSlideInteractions(el, slide);
+  linksManagerCtrl?.decorateSlideDom?.(el, { isEdit: !document.body.classList.contains('immersive') });
+  if (!document.body.classList.contains('immersive')) proToolsCtrl?.renderGuidesIn?.(el);
 
   const info = ARCHETYPE_CATALOG.find((a) => a.type === slide.type);
   slideCounter.textContent = `${String(currentIdx + 1).padStart(2, '0')} / ${String(deck.slides.length).padStart(2, '0')}`;
@@ -472,6 +433,7 @@ function bindSlideInteractions(slideEl, slide) {
       else { renderActiveSlide(); renderInspector(); }
     },
     onCommit: (fn) => commitChange(fn),
+    onPushUndo: pushUndoSnapshot,
     onRenderActive: () => { renderActiveSlide(); refreshThumb(currentIdx); },
     onAutoSave: () => { scheduleAutoSave(); refreshThumb(currentIdx); renderInspector(); },
   });
@@ -890,15 +852,17 @@ const canvasEditor = createCanvasEditorController({
     return false;
   },
   onSelectionChanged: (sel) => {
-    if (!sel) return;
+    if (!sel) {
+      renderInspector();
+      return;
+    }
     if (sel.kind === 'text' && sel.bindKey) {
       selectedTextBind = sel.bindKey;
-      renderInspector();
     } else if (sel.kind === 'image' && sel.imgPath) {
       selectedImgPath = sel.imgPath;
       selectedFocalPath = sel.focalPath || null;
-      renderInspector();
     }
+    renderInspector();
   },
   onMutateComplete: (fullRerender = false) => {
     if (fullRerender) {
@@ -930,20 +894,23 @@ const canvasEditor = createCanvasEditorController({
       singleImgUpload.click();
     }
   },
-  onDuplicateFree: (item) => {
+  onDuplicateFree: (item, step = null) => {
     const s = deck?.slides?.[currentIdx];
-    if (!s) return;
+    if (!s) return null;
     const copy = structuredClone(item);
     copy.id = `fr-${uid()}`;
-    copy.x = Math.min(82, Number(((copy.x || 30) + 2.5).toFixed(2)));
-    copy.y = Math.min(82, Number(((copy.y || 30) + 3.0).toFixed(2)));
+    const dx = Number(step?.dxPct ?? 2.2);
+    const dy = Number(step?.dyPct ?? 2.2);
+    copy.x = Math.max(0, Math.min(92, Number(((copy.x || 30) + dx).toFixed(2))));
+    copy.y = Math.max(0, Math.min(92, Number(((copy.y || 30) + dy).toFixed(2))));
     commitChange(() => {
       s.data.freeItems = s.data.freeItems || [];
       s.data.freeItems.push(copy);
     });
     const slideEl = deckEl.querySelector('.slide');
     if (slideEl) canvasEditor.selectFreeItem(slideEl, copy.id);
-    showToast('已复制自由元素');
+    showToast('已等距再制元素 (⌘D)');
+    return copy;
   },
   onDeleteFree: (freeId) => {
     const s = deck?.slides?.[currentIdx];
@@ -1079,7 +1046,7 @@ async function maybeAutoTranslateEn(slide, bindKey, newVal) {
   const currentEn = String(getByPath(slide.data, pair.enKey) || '');
   showToast('正在调用本机 Agent 同步翻译对应英文...', 2400);
   try {
-    const r = await fetch('/api/ai/translate-en', {
+    const r = await fetch('api/ai/translate-en', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -1510,6 +1477,7 @@ function buildThumbContent(stage, slide, idx) {
   stage.appendChild(el);
   applyFontScalesIn(el, slide);
   syncDistributedIn(el);
+  linksManagerCtrl?.decorateSlideDom?.(el, { isEdit: false });
   const frame = stage.parentElement;
   if (frame && frame.clientWidth > 20) {
     stage.style.transform = `scale(${(frame.clientWidth / 1920).toFixed(6)})`;
@@ -1622,7 +1590,7 @@ async function handleSlideOp(op, idx) {
     try {
       if (existing) {
         // 已收藏 -> 直接取消收藏！
-        const r = await fetch(`/api/saved-slides/${encodeURIComponent(existing.id)}`, { method: 'DELETE' });
+        const r = await fetch(`api/saved-slides/${encodeURIComponent(existing.id)}`, { method: 'DELETE' });
         const j = await r.json();
         if (j.ok && j.library) {
           library = j.library;
@@ -1632,7 +1600,7 @@ async function handleSlideOp(op, idx) {
         }
       } else {
         const fp = `${s.type}::${defName}::${JSON.stringify(s.data || {}).slice(0, 600)}`;
-        const r = await fetch('/api/saved-slides', {
+        const r = await fetch('api/saved-slides', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ name: defName, tag: s.type, slide: s, fingerprint: fp }),
@@ -1690,15 +1658,24 @@ function renderInspector() {
       </div>
       <div class="insp-field">
         <label>标注说明文字（双击画布标签也可改）</label>
-        <input id="iAnnLabel" type="text" value="${selAnn.label || ''}" placeholder="输入改动要点，如：取消水景改树池..." />
+        <input id="iAnnLabel" type="text" value="${escHtml(selAnn.label || selAnn.text || '')}" placeholder="输入改动要点，如：取消水景改树池..." />
       </div>
       <div class="insp-field">
         <label>圈注颜色</label>
-        <input id="iAnnClr" type="color" value="${selAnn.color || '#FF3B30'}" style="width:48px;height:26px;background:none;border:0;cursor:pointer;" />
+        <input id="iAnnClr" type="color" value="${escHtml(selAnn.color || '#FF3B30')}" style="width:48px;height:26px;background:none;border:0;cursor:pointer;" />
       </div>`;
     inspBody.appendChild(secAnn);
-    secAnn.querySelector('#iAnnLabel').addEventListener('input', (e) => { selAnn.label = e.target.value; renderActiveSlide(); refreshThumb(currentIdx); });
-    secAnn.querySelector('#iAnnLabel').addEventListener('change', scheduleAutoSave);
+    let annLabelEditing = false;
+    const annLabelInp = secAnn.querySelector('#iAnnLabel');
+    annLabelInp.addEventListener('blur', () => { annLabelEditing = false; });
+    annLabelInp.addEventListener('input', (e) => {
+      if (!annLabelEditing) { pushUndoSnapshot(); annLabelEditing = true; }
+      selAnn.label = e.target.value;
+      delete selAnn.text;
+      renderActiveSlide();
+      refreshThumb(currentIdx);
+    });
+    annLabelInp.addEventListener('change', scheduleAutoSave);
     secAnn.querySelector('#iAnnClr').addEventListener('input', (e) => { selAnn.color = e.target.value; renderActiveSlide(); refreshThumb(currentIdx); });
     secAnn.querySelector('#iAnnClr').addEventListener('change', scheduleAutoSave);
     secAnn.querySelector('#iBtnDelAnn').addEventListener('click', () => {
@@ -1967,7 +1944,7 @@ function renderInspector() {
       secSwap.querySelector('#iBtnExcelPaste').addEventListener('click', async () => {
         const text = secSwap.querySelector('#iExcelPaste').value.trim();
         if (!text) return;
-        const r = await fetch('/api/parse-excel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
+        const r = await fetch('api/parse-excel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
         const j = await r.json();
         if (j.ok && j.rows?.length) {
           commitChange(() => { slide.data[excelTargetKey] = j.rows; });
@@ -2399,8 +2376,21 @@ function renderInspector() {
           ? `● 全局模式：拖动下方滑块将同步调整全套 ${syncedBgPages} 页跟随全局的底图`
           : '● 单页模式：仅调整本页底图，不影响其他封面/目录/扉页'}</div>` : `
         <div class="insp-hint">画框固定不动，拖动 X/Y 平移图片内层展示未显示区域，绝不露黑边。</div>`}
+      <div id="iLinkStripMount"></div>
       <div id="iFocalSlidersMount" style="display:flex;flex-direction:column;gap:8px;"></div>`;
     inspBody.appendChild(secFocal);
+    const resolvedEffSrc = (() => {
+      const direct = getByPath(slide.data, effImgPath);
+      if (direct) return direct;
+      if (effImgPath === 'bg') {
+        if (slide.type === 'T01') return deck.global?.backdropCover || '';
+        if (slide.type === 'T13') return deck.global?.backdropEnding || '';
+        return deck.global?.backdropDivider || '';
+      }
+      if (effImgPath === 'planImg' || effImgPath === 'mapImg') return deck.global?.masterplanImg || '';
+      return '';
+    })();
+    linksManagerCtrl?.appendInspectorLinkStrip?.(secFocal.querySelector('#iLinkStripMount'), slide, effImgPath, resolvedEffSrc);
 
     if (isEditingBackdrop) {
       secFocal.querySelectorAll('[data-bg-scope]').forEach((btn) => {
@@ -2502,6 +2492,7 @@ function renderInspector() {
     });
     inspBody.appendChild(secImgs);
   }
+  proToolsCtrl?.appendInspectorSections?.(inspBody, slide);
   planScaleCtrl?.appendInspectorPlanScaleSection?.(inspBody);
   speakerNotesCtrl?.appendInspectorNotesSection?.(inspBody);
 }
@@ -2736,7 +2727,7 @@ function renderT09Inspector(slide) {
       <div class="insp-hint">按住线条本身可整条平移；拖白点改顶点；点中点插点；Ctrl+D 快速复制。</div>`;
     inspBody.appendChild(secSel);
     secSel.querySelector('#iVecLegend').addEventListener('change', (e) => commitChange(() => { selVec.legendId = e.target.value; t09ActiveLegendId = e.target.value; }));
-    secSel.querySelector('#iVecLabel').addEventListener('input', (e) => { selVec.label = e.target.value; renderActiveSlide(); refreshThumb(currentIdx); });
+    secSel.querySelector('#iVecLabel').addEventListener('input', (e) => { delete selVec.autoMeasure; selVec.label = e.target.value; renderActiveSlide(); refreshThumb(currentIdx); });
     secSel.querySelector('#iVecLabel').addEventListener('change', scheduleAutoSave);
     secSel.querySelector('#iBtnRevVec')?.addEventListener('click', () => commitChange(() => { selVec.points.reverse(); }));
     secSel.querySelector('#iBtnDupVec').addEventListener('click', () => duplicateSelectedT09Vector(slide));
@@ -2990,6 +2981,8 @@ function renderActiveAndThumb() {
 }
 
 function renderAll() {
+  bindLegacyScale(deck);
+  displayTitle(deck);
   document.documentElement.setAttribute('data-theme', deck.global?.theme || 'black-gold');
   themeSelect.value = deck.global?.theme || 'black-gold';
   populateTopGlobalBgSelect();
@@ -3046,7 +3039,7 @@ annBar.querySelectorAll('[data-ann-clr]').forEach((b) => {
   });
 });
 
-// ---------- 新增页弹窗（13 类标准母版实时缩略图 + ★ 经典页收藏夹同类分组缩略图） ----------
+// ---------- 新增页弹窗（16 类标准母版实时缩略图 + ★ 经典页收藏夹同类分组缩略图） ----------
 function mountPreviewIntoFrame(frameEl, slideObj, idPrefix) {
   const stage = frameEl.querySelector('.thumb-stage');
   if (!stage) return;
@@ -3126,7 +3119,7 @@ function renderSavedSlidesTab() {
     });
     card.querySelector('[data-del-fav]').addEventListener('click', async (e) => {
       e.stopPropagation();
-      const r = await fetch(`/api/saved-slides/${encodeURIComponent(item.id)}`, { method: 'DELETE' });
+      const r = await fetch(`api/saved-slides/${encodeURIComponent(item.id)}`, { method: 'DELETE' });
       const j = await r.json();
       if (j.ok && j.library) {
         library = j.library;
@@ -3196,7 +3189,7 @@ pptxImportUpload.addEventListener('change', async (e) => {
   impStatusText.textContent = `正在解析 ${file.name}...`;
   pptxImportList.innerHTML = `<div class="insp-hint" style="grid-column:1/-1;padding:28px;text-align:center;">正在解析 ${file.name}（提取母版底图、文字与表格）...</div>`;
   try {
-    const r = await fetch('/api/import-pptx/inspect', {
+    const r = await fetch('api/import-pptx/inspect', {
       method: 'POST',
       headers: { 'Content-Type': 'application/octet-stream' },
       body: file,
@@ -3223,7 +3216,7 @@ btnCommitPptxImport.addEventListener('click', async () => {
   btnCommitPptxImport.disabled = true;
   btnCommitPptxImport.textContent = '导入中...';
   try {
-    const r = await fetch('/api/import-pptx/commit', {
+    const r = await fetch('api/import-pptx/commit', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -3250,7 +3243,6 @@ btnCommitPptxImport.addEventListener('click', async () => {
 });
 
 // ---------- 文件保存管理、多版本记录与全屏汇报演示已模块化至 file-version-ui.js & presenter.js ----------
-let fileVersionCtrl = null;
 let presenterCtrl = null;
 
 // ---------- 可选：在线汇报网页导出 & Netlify 一键部署弹窗 ----------
@@ -3262,7 +3254,7 @@ async function openWebPublishModal() {
   const box = webPublishModal.querySelector('.modal-box');
   if (box) syncOpticalLenses();
   try {
-    const r = await fetch('/api/publish/config');
+    const r = await fetch('api/publish/config');
     const j = await r.json();
     if (j.ok && j.config) {
       const tok = document.getElementById('wpTokenInp');
@@ -3281,9 +3273,8 @@ document.getElementById('btnOpenWebPublish')?.addEventListener('click', openWebP
 document.getElementById('btnCloseWebPublish')?.addEventListener('click', () => webPublishModal?.classList.remove('open'));
 webPublishModal?.addEventListener('click', (e) => { if (e.target === webPublishModal) webPublishModal.classList.remove('open'); });
 document.getElementById('wpBtnDownloadZip')?.addEventListener('click', async () => {
-  await flushSave();
-  window.location.href = '/api/publish/web-bundle';
-  showToast('正在打包纯静态网页演示包 (.zip)，可直接拖入 Netlify Drop 发布！', 3200);
+  try { await downloadWeb(deck); showToast('网页演示包已生成'); }
+  catch(e) { showToast(e.message); }
 });
 document.getElementById('wpBtnDeployNetlify')?.addEventListener('click', async () => {
   const btn = document.getElementById('wpBtnDeployNetlify');
@@ -3294,10 +3285,11 @@ document.getElementById('wpBtnDeployNetlify')?.addEventListener('click', async (
   if (btn) { btn.disabled = true; btn.textContent = '正在打包并部署至 Netlify...'; }
   if (resBox) { resBox.style.display = 'block'; resBox.textContent = '正在构建独立网页演示包并推送到 Netlify...'; }
   try {
-    const r = await fetch('/api/publish/netlify', {
+    const snapshot = await deliverySnapshot(deck,'netlify');
+    const r = await fetch('api/publish/netlify', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ deck, netlifyToken, siteId, siteName }),
+      body: JSON.stringify({ deck:snapshot, netlifyToken, siteId, siteName }),
     });
     const j = await r.json();
     if (j.ok && j.url) {
@@ -3508,7 +3500,7 @@ excelUpload.addEventListener('change', async (e) => {
   const base64 = await new Promise((resolve) => {
     const rd = new FileReader(); rd.onload = () => resolve(String(rd.result).split(',')[1]); rd.readAsDataURL(file);
   });
-  const r = await fetch('/api/parse-excel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ filename: file.name, base64 }) });
+  const r = await fetch('api/parse-excel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ filename: file.name, base64 }) });
   const j = await r.json();
   if (j.ok && j.rows?.length) { commitChange(() => { deck.slides[currentIdx].data[excelTargetKey] = j.rows; }); showToast(`已导入 ${j.rows.length} 行数据`); }
   else showToast('Excel 解析失败');
@@ -3536,7 +3528,11 @@ function doUndo() {
   deck = JSON.parse(undoStack.pop());
   currentIdx = Math.min(currentIdx, deck.slides.length - 1);
   draftVector = null; t09SelectedVecId = null; selectedAnnId = null;
-  scheduleAutoSave(); renderAll(); showToast('已撤销');
+  displayTitle(deck);
+  scheduleAutoSave(); renderAll();
+  revisionHubCtrl?.updateBadge?.();
+  aiDockCtrl?.syncSlideContext?.();
+  showToast('已撤销');
 }
 function doRedo() {
   if (!redoStack.length) return;
@@ -3544,7 +3540,11 @@ function doRedo() {
   deck = JSON.parse(redoStack.pop());
   currentIdx = Math.min(currentIdx, deck.slides.length - 1);
   draftVector = null; t09SelectedVecId = null; selectedAnnId = null;
-  scheduleAutoSave(); renderAll(); showToast('已重做');
+  displayTitle(deck);
+  scheduleAutoSave(); renderAll();
+  revisionHubCtrl?.updateBadge?.();
+  aiDockCtrl?.syncSlideContext?.();
+  showToast('已重做');
 }
 document.getElementById('btnUndo').addEventListener('click', doUndo);
 document.getElementById('btnRedo').addEventListener('click', doRedo);
@@ -3942,13 +3942,14 @@ async function triggerNativePptxExport(quality) {
   const btn = document.getElementById('btnExportMenu');
   btn.disabled = true; btn.textContent = '原生导出中...';
   try {
-    const res = await fetch('/api/export-pptx', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ quality, deck }) });
-    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const snapshot = await deliverySnapshot(deck,'pptx');
+    const res = await fetch('api/export-pptx', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ quality, deck:snapshot }) });
+    if (!res.ok) throw new Error((await res.json()).error || 'HTTP ' + res.status);
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${deck.meta?.title || '景观方案'}_${quality === 'original' ? '原图定稿' : '汇报高清'}.pptx`;
+    a.download = `${snapshot.meta?.title || '景观方案'}_${quality === 'original' ? '原图定稿' : '汇报高清'}.pptx`;
     a.click();
     URL.revokeObjectURL(url);
     const sc = res.headers.get('X-Slide-Count') || deck.slides.length;
@@ -3965,17 +3966,20 @@ document.getElementById('btnExportCompact').addEventListener('click', () => trig
 document.getElementById('btnExportOriginal').addEventListener('click', () => triggerNativePptxExport('original'));
 document.getElementById('btnPrintPdf').addEventListener('click', () => {
   exportMenu.classList.remove('open');
+  if (!deck.slides.some(s=>!s.hidden)) return showToast('没有可打印的可见页');
   deckEl.innerHTML = '';
   deck.slides.forEach((s, i) => {
-    const el = renderSlideElement(s, deck, { active: i === currentIdx, idPrefix: `pr-${i}-` });
+    const el = renderSlideElement(s, deck, { active: i === currentIdx, renderMode: 'print', idPrefix: `pr-${i}-` });
     deckEl.appendChild(el); applyFontScalesIn(el, s); syncDistributedIn(el);
   });
   setTimeout(() => { window.print(); renderActiveSlide(); }, 150);
 });
-document.getElementById('btnExportBundle').addEventListener('click', () => { exportMenu.classList.remove('open'); window.location.href = '/api/export-bundle'; });
+document.getElementById('btnExportBundle').addEventListener('click', async () => { exportMenu.classList.remove('open'); try { await downloadProject(deck); } catch(e) { showToast(e.message); } });
 
 document.addEventListener('keydown', (e) => {
-  if (presenterCtrl?.isActive?.()) return;
+  if (presenterCtrl?.isActive?.() || e.defaultPrevented || e.isComposing) return;
+  if (document.querySelector('.modal-backdrop.open, #aiImgPopover:not([hidden])')) return;
+  if (e.target.isContentEditable || e.target.closest?.('input,textarea,select')) return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
     if (e.shiftKey) { e.preventDefault(); doRedo(); } else { e.preventDefault(); doUndo(); } return;
   }
@@ -3991,6 +3995,7 @@ document.addEventListener('keydown', (e) => {
 
   if (document.activeElement && (document.activeElement.isContentEditable || ['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName))) return;
 
+  if (e.code === 'Space' && e.target.closest?.('button')) return;
   if (e.code === 'Space' && !e.repeat) { e.preventDefault(); spaceDown = true; stageViewport.classList.add('space-ready'); return; }
 
   if ((e.key === 'Delete' || e.key === 'Backspace') && selectedAnnId && curSlide) {
@@ -4022,12 +4027,19 @@ document.addEventListener('keydown', (e) => {
     if (draftVector) { cancelDraftVector(); showToast('已取消当前绘制'); return; }
     if (annTool !== 'none') { setAnnTool('none'); return; }
     if (t09SelectedVecId) { t09SelectedVecId = null; renderActiveSlide(); renderInspector(); return; }
-    [addModal, pptxImportModal, snapshotsModal, preflightModal, gridOverviewModal, webPublishModal, document.getElementById('revisionHubModal'), document.getElementById('projectHubModal'), document.getElementById('variablesModal')].forEach((m) => m?.classList.remove('open'));
     exportMenu.classList.remove('open');
     bgPickerPop?.classList.remove('open');
     closeGlassSelectMenu();
     if (document.body.classList.contains('immersive')) toggleImmersive(false);
   }
+});
+
+window.addEventListener('hashchange', () => {
+  if (!deck?.slides?.length) return;
+  const m = location.hash.match(/slide=(\d+)/);
+  if (!m) return;
+  const idx = Math.max(0, Math.min(deck.slides.length - 1, Number(m[1]) - 1));
+  if (idx !== currentIdx) goTo(idx);
 });
 
 document.addEventListener('keyup', (e) => { if (e.code === 'Space') { spaceDown = false; stageViewport.classList.remove('space-ready'); } });
@@ -4036,7 +4048,7 @@ window.addEventListener('resize', () => { fitSlide(); syncThumbScales(); });
 
 // ---------- 启动加载 ----------
 async function loadLibrary() {
-  const r = await fetch('/api/library');
+  const r = await fetch('api/library');
   library = await r.json();
 }
 
@@ -4076,11 +4088,23 @@ async function init() {
   }
   initGlassEffects();
   initGlassSelects();
+  initMotionPrism();
+  initWorkspaceTools();
   initOpticalLensEngine().then(() => updateGlassEngineBadge());
   await loadLibrary();
-  const dr = await fetch('/api/deck');
-  deckRevision = dr.headers.get('X-Deck-Revision') || '';
+  const dr = await fetch('api/deck');
+  if (!dr.ok || !dr.headers.get('X-Workspace-Id')) {
+    document.body.textContent='此页面需要新版工作台服务。请先在原窗口保存，再重启服务并打开首页。';
+    return;
+  }
   deck = await dr.json();
+  displayTitle(deck);
+  startDocument(dr, {
+    getDeck: () => deck,
+    undoStack, redoStack,
+    replace: next => { deck = next; },
+    conflict: info => deckHygieneCtrl?.showConflictDialog(info),
+  });
   deck.global = deck.global || {};
   ensureOriginStyleSaved();
   if (studioBgPreset === 'sync-ppt') applyStudioBgPreset('sync-ppt', true);
@@ -4088,6 +4112,7 @@ async function init() {
     const t09 = (deck.slides || []).find((s) => s.type === 'T09' && s.data?.planImg);
     deck.global.masterplanImg = t09?.data?.planImg || 'library/samples/masterplan_main.jpg';
   }
+  bindLegacyScale(deck);
   deck.history = deck.history || { images: [] };
 
   const hashM = location.hash.match(/slide=(\d+)/);
@@ -4097,9 +4122,89 @@ async function init() {
   renderAll();
   fitSlide();
   const imageHooks = { getDeck: () => deck, getSlide: () => deck.slides[currentIdx], pushUndo: pushUndoSnapshot,
-    showToast, flushSave, renderAll, scheduleAutoSave, setByPath, replaceDeck: next => { deck = next; renderAll(); } };
+    showToast, flushSave, renderAll, scheduleAutoSave, setByPath, replaceDeck: next => {
+      deck = next;
+      currentIdx = Math.max(0, Math.min(currentIdx, (deck.slides?.length || 1) - 1));
+      displayTitle(deck);
+      renderAll();
+      revisionHubCtrl?.updateBadge?.();
+      aiDockCtrl?.syncSlideContext?.();
+      linksManagerCtrl?.refresh?.();
+    } };
   initFolderIngest(imageHooks);
   initSlotImageGen(imageHooks);
+  linksManagerCtrl = initLinksManager({
+    ...imageHooks,
+    renderInspector,
+    goTo,
+  });
+  assetLibraryCtrl = initAssetLibrary({
+    getLibrary: () => library,
+    reloadLibrary: loadLibrary,
+    getDeck: () => deck,
+    openLinksManager: () => linksManagerCtrl?.open?.(),
+    triggerUpload: () => { singleImgUpload.value = ''; singleImgUpload.click(); },
+    showToast,
+    applyImageToSelectedSlot: (src) => {
+      const slide = deck.slides[currentIdx];
+      if (!slide) return false;
+      const slideDom = deckEl.querySelector('.slide');
+      const fallbackImg = slideDom?.querySelector('img[data-img-path]');
+      const targetPath = selectedImgPath || fallbackImg?.dataset?.imgPath;
+      if (!targetPath) {
+        showToast('当前页没有可替换的图片槽位，请点「贴入画布」以自由图层插入', 2400);
+        return false;
+      }
+      commitChange(() => {
+        const prev = getByPath(slide.data, targetPath);
+        if (prev && prev !== src) archiveOldImage(deck, prev, slide.type, `${slide.data?.titleZh || slide.type} · 资源库替换`);
+        if (targetPath === 'planImg' && slide.type === 'T09' && slide.data?.useGlobalPlan !== false) {
+          syncGlobalMasterplan(deck, src);
+        } else {
+          setByPath(slide.data, targetPath, src);
+        }
+      }, { rerenderAll: targetPath === 'planImg' && slide.type === 'T09' && slide.data?.useGlobalPlan !== false });
+      showToast('已套用资源库图片（保留原有裁剪与滤镜）', 2000);
+      return true;
+    },
+    insertFreeImage: (src) => {
+      const slide = deck.slides[currentIdx];
+      if (!slide) return;
+      commitChange(() => {
+        slide.data.freeItems = Array.isArray(slide.data.freeItems) ? slide.data.freeItems : [];
+        slide.data.freeItems.push({
+          id: uid('fimg'),
+          kind: 'image',
+          src,
+          x: 34, y: 24, w: 32, h: 42,
+          rot: 0,
+          radius: 8,
+          focal: { ...DEFAULT_IMAGE_ADJUST },
+        });
+      });
+      showToast('已从资源库贴入自由图片图层', 2000);
+    },
+  });
+  cadOverlayCtrl = initCadOverlay({
+    getDeck: () => deck,
+    replaceDeck: imageHooks.replaceDeck,
+    goTo,
+    showToast,
+    onVersionsChanged: () => fileVersionCtrl?.refreshInfo?.(),
+  });
+  proToolsCtrl = initProTools({
+    getDeck: () => deck,
+    getSlide: () => deck.slides[currentIdx],
+    getCanvasEditor: () => canvasEditor,
+    commitChange,
+    pushUndo: pushUndoSnapshot,
+    scheduleAutoSave,
+    renderAll,
+    renderActiveAndThumb,
+    renderInspector,
+    goTo,
+    showToast,
+  });
   speakerNotesCtrl = initSpeakerNotesAndPdf({
     getDeck: () => deck,
     getSlide: () => deck.slides[currentIdx],
@@ -4118,24 +4223,16 @@ async function init() {
     renderAll,
     goTo,
     showToast,
-    setActiveAnnId: (id) => { selectedAnnId = id; renderActiveSlide(); },
+    setActiveAnnId: (id) => { selectedAnnId = id; renderActiveSlide(); renderInspector(); },
   });
   deckHygieneCtrl = initDeckHygiene({
     showToast,
-    onReloadFromDisk: async () => {
-      const r = await fetch('/api/deck', { cache: 'no-store' });
-      deckRevision = r.headers.get('X-Deck-Revision') || '';
-      deck = await r.json();
-      deck.global = deck.global || {};
-      currentIdx = Math.max(0, Math.min(currentIdx, (deck.slides?.length || 1) - 1));
-      renderAll();
-      fitSlide();
-      revisionHubCtrl?.updateBadge?.();
-      showToast('已从磁盘加载最新方案版本', 2800);
-    },
+    protectedRefs,
+    onReloadFromDisk: discardAndReload,
+    onSaveCopy: keepConflictCopy,
     onForceOverwrite: async () => {
-      await saveNow(true);
-      showToast('已以当前窗口强制覆盖保存', 2800);
+      await overwriteConfirmed();
+      showToast('当前稿件已保存', 2800);
     },
   });
   planScaleCtrl = initPlanScaleTools({
@@ -4154,12 +4251,12 @@ async function init() {
     goTo,
     showToast,
   });
-  projectHubCtrl = initProjectHub({
+  initProjectHub({
     getDeck: () => deck,
     getCurrentIdx: () => currentIdx,
     flushSave,
     pushUndo: pushUndoSnapshot,
-    setDeckRevision: (rev) => { if (rev) deckRevision = rev; },
+
     openVariablesModal: () => variablesCtrl?.open?.(),
     replaceDeck: (next, targetSlideIdx = null) => {
       deck = next;
@@ -4183,6 +4280,18 @@ async function init() {
     flushSave,
     pushUndo: pushUndoSnapshot,
     showToast,
+    goTo,
+    onRestoreDeck: (next) => {
+      deck = next;
+      deck.global = deck.global || {};
+      ensureOriginStyleSaved();
+      currentIdx = Math.max(0, Math.min(currentIdx, (deck.slides?.length || 1) - 1));
+      renderAll();
+      fitSlide();
+      aiDockCtrl?.syncSlideContext?.();
+      revisionHubCtrl?.updateBadge?.();
+      linksManagerCtrl?.refresh?.();
+    },
     replaceDeck: (next) => {
       deck = next;
       deck.global = deck.global || {};
@@ -4192,9 +4301,11 @@ async function init() {
       fitSlide();
       aiDockCtrl?.syncSlideContext?.();
       revisionHubCtrl?.updateBadge?.();
+      linksManagerCtrl?.refresh?.();
     },
   });
   presenterCtrl = initPresenterMode({
+    showToast,
     getDeck: () => deck,
     getCurrentIdx: () => currentIdx,
     goTo: (idx) => goTo(idx),
@@ -4209,6 +4320,13 @@ async function init() {
     getCurrentIdx: () => currentIdx,
     getCurrentSlide: () => deck?.slides?.[currentIdx],
     commitChange,
+    pushUndo: pushUndoSnapshot,
+    afterBatchChange: ({ rerenderAll = false, syncToc = false } = {}) => {
+      if (syncToc) syncTocFromChapters();
+      scheduleAutoSave();
+      if (rerenderAll) renderAll();
+      else renderActiveAndThumb();
+    },
     applyGlobalTheme,
     goTo,
     doUndo,

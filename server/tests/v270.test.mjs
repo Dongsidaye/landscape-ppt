@@ -214,7 +214,7 @@ test('v2.7.0 full-stack E2E: notes + PPTX notesSlides + 3 PDF modes + revisions/
     const cleanRes = await fetch(`${baseUrl}/api/project/orphan-assets/clean`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ permanent: false }),
+      body: JSON.stringify({ permanent: false, ticket:scanJson.ticket }),
     });
     assert.equal(cleanRes.status, 200);
     const cleanJson = await cleanRes.json();
